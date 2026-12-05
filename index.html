@@ -1824,30 +1824,51 @@ async function fetchRatingBatch(search){
   return { matches, nextPage: unavailable ? first : Math.max(first + 1, last + 1), totalPages, unavailable };
 }
 
+const RATING_RESULTS_PER_LOAD = 15;
+
 async function loadRatingResults(search){
-  state.mediaType = search.mediaType;
-  const batch = await fetchRatingBatch(search);
-  if(state.ratingSearch !== search) return;
-  search.nextPage = batch.nextPage;
-  search.unavailable = batch.unavailable;
-  search.hasMore = batch.unavailable || batch.nextPage <= batch.totalPages;
-  const hadResults = state.lastResults.length > 0;
-  if(search.key) batch.matches.sort((a, b) => b[search.key] - a[search.key]);
-  state.lastResults = state.lastResults.concat(batch.matches);
-  if(batch.matches.length){
-    renderResultsSkeleton(batch.matches, hadResults);
-    enrichTitleMetadata(batch.matches);
-  } else if(!hadResults){
-    setState('empty', search.hasMore
-      ? 'Δεν βρέθηκαν τίτλοι στις σελίδες που ελέγχθηκαν.'
-      : 'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
+  const before = state.lastResults.length;
+  els.loadMoreBtn.disabled = true;
+  els.loadMoreBtn.textContent = 'Φόρτωση...';
+  try{
+    do{
+      state.mediaType = search.mediaType;
+      const batch = await fetchRatingBatch(search);
+      if(state.ratingSearch !== search) return;
+      search.nextPage = batch.nextPage;
+      search.unavailable = batch.unavailable;
+      search.hasMore = batch.unavailable || batch.nextPage <= batch.totalPages;
+      if(search.key) batch.matches.sort((a, b) => b[search.key] - a[search.key]);
+      if(batch.matches.length){
+        const append = state.lastResults.length > 0;
+        state.lastResults = state.lastResults.concat(batch.matches);
+        renderResultsSkeleton(batch.matches, append);
+        enrichTitleMetadata(batch.matches);
+      }
+      const count = `${state.lastResults.length} αποτελέσματα${search.hasMore ? ' μέχρι τώρα' : ''}`;
+      els.resultCount.textContent = batch.unavailable
+        ? `${count} · Ορισμένες βαθμολογίες δεν φορτώθηκαν`
+        : search.key && state.lastResults.length ? `${count} · Ταξινόμηση ανά φόρτωση` : count;
+      els.loadMoreRow.style.display = search.hasMore ? 'flex' : 'none';
+    }while(search.hasMore && !search.unavailable && state.lastResults.length - before < RATING_RESULTS_PER_LOAD);
+
+    if(!state.lastResults.length){
+      setState('empty', search.unavailable
+        ? 'Ο έλεγχος βαθμολογιών σταμάτησε προσωρινά. Πάτησε «Δοκιμή ξανά».'
+        : 'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
+    }
+  }catch(error){
+    if(state.ratingSearch !== search) return;
+    search.unavailable = true;
+    if(!state.lastResults.length) setState('error', 'Η φόρτωση απέτυχε προσωρινά.');
+    els.resultCount.textContent = 'Η φόρτωση διακόπηκε. Μπορείς να συνεχίσεις από το ίδιο σημείο.';
+    els.loadMoreRow.style.display = 'flex';
+  }finally{
+    if(state.ratingSearch === search){
+      els.loadMoreBtn.disabled = false;
+      els.loadMoreBtn.textContent = search.unavailable ? 'Δοκιμή ξανά' : 'Φόρτωση περισσότερων';
+    }
   }
-  const count = `${state.lastResults.length} αποτελέσματα${search.hasMore ? ' μέχρι τώρα' : ''}`;
-  els.resultCount.textContent = batch.unavailable
-    ? `${count} · Ορισμένες βαθμολογίες δεν φορτώθηκαν`
-    : search.key && state.lastResults.length ? `${count} · Ταξινόμηση ανά φόρτωση` : count;
-  els.loadMoreRow.style.display = search.hasMore ? 'flex' : 'none';
-  els.loadMoreBtn.textContent = batch.unavailable ? 'Δοκιμή ξανά' : 'Φόρτωση περισσότερων';
 }
 
 async function runSearch(){
@@ -1871,6 +1892,8 @@ async function runSearch(){
   state.sourcePage = 1;
   state.hasMoreResults = false;
   state.ratingSearch = null;
+  els.loadMoreBtn.disabled = false;
+  els.loadMoreBtn.textContent = 'Φόρτωση περισσότερων';
   state.omdbLimitReached = false;
   state.seenResultIds = new Set();
 
