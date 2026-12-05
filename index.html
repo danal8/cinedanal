@@ -1183,6 +1183,7 @@ function renderResultsSkeleton(items, append=false){
 
     const card = document.createElement('div');
     card.className = 'card';
+    card.dataset.resultId = item.id;
     card.setAttribute('tabindex', '0');
     card.setAttribute('role', 'button');
     const stremioUrl = `stremio:///search?search=${encodeURIComponent(title)}`;
@@ -1824,6 +1825,28 @@ async function fetchRatingBatch(search){
   return { matches, nextPage: unavailable ? first : Math.max(first + 1, last + 1), totalPages, unavailable };
 }
 
+function sortLoadedRatingCards(key){
+  const cards = new Map(Array.from(els.results.children, card => [card.dataset.resultId, card]));
+  const anchor = Array.from(cards.values()).find(card => {
+    const rect = card.getBoundingClientRect();
+    return rect.bottom > 0 && rect.top < window.innerHeight;
+  });
+  const anchorTop = anchor?.getBoundingClientRect().top;
+
+  state.lastResults.sort((a, b) => b[key] - a[key]);
+  state.lastResults.forEach((item, index) => {
+    const card = cards.get(String(item.id));
+    if(els.results.children[index] !== card){
+      els.results.insertBefore(card, els.results.children[index] || null);
+    }
+    card.querySelector('.card-rank').textContent = `${index + 1}.`;
+  });
+
+  if(anchor && anchorTop !== undefined){
+    window.scrollBy({top: anchor.getBoundingClientRect().top - anchorTop, behavior: 'instant'});
+  }
+}
+
 const RATING_RESULTS_PER_LOAD = 15;
 
 async function loadRatingResults(search){
@@ -1838,17 +1861,17 @@ async function loadRatingResults(search){
       search.nextPage = batch.nextPage;
       search.unavailable = batch.unavailable;
       search.hasMore = batch.unavailable || batch.nextPage <= batch.totalPages;
-      if(search.key) batch.matches.sort((a, b) => b[search.key] - a[search.key]);
       if(batch.matches.length){
         const append = state.lastResults.length > 0;
         state.lastResults = state.lastResults.concat(batch.matches);
         renderResultsSkeleton(batch.matches, append);
+        if(search.key) sortLoadedRatingCards(search.key);
         enrichTitleMetadata(batch.matches);
       }
       const count = `${state.lastResults.length} αποτελέσματα${search.hasMore ? ' μέχρι τώρα' : ''}`;
       els.resultCount.textContent = batch.unavailable
         ? `${count} · Ορισμένες βαθμολογίες δεν φορτώθηκαν`
-        : search.key && state.lastResults.length ? `${count} · Ταξινόμηση ανά φόρτωση` : count;
+        : count;
       els.loadMoreRow.style.display = search.hasMore ? 'flex' : 'none';
     }while(search.hasMore && !search.unavailable && state.lastResults.length - before < RATING_RESULTS_PER_LOAD);
 
