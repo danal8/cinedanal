@@ -4,7 +4,9 @@ const year = new Date().getUTCFullYear();
 const keys = [];
 for(const kind of ['movie','tv']){
   const rows = JSON.parse(await readFile(`data/imdb-catalog/${kind}-${year}.json`));
-  for(const row of rows.slice(0,240)) keys.push([kind,row[2]]);
+  const allTime = JSON.parse(await readFile(`data/imdb-catalog/${kind}-all-time.json`));
+  const ids = new Set([...allTime.slice(0,100), ...rows.slice(0,240)].map(row => row[2]));
+  for(const id of ids) keys.push([kind,id]);
 }
 const cards = {};
 await Promise.all(Array.from({length:8}, async () => {
