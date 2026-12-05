@@ -22,6 +22,10 @@ async function makeImdbReader(search){
     .sort((a,b) => b-a).map(score => media + '-score-' + score);
   const fits = row => row[0] >= minimum && (byYear || (row[5] >= from && row[5] <= to)) &&
     (!query || row[3].toLocaleLowerCase().includes(query) || row[4].toLocaleLowerCase().includes(query));
+  if(!els.dateFrom.value && !els.dateTo.value){
+    const rows = (await readRankedCatalog(media + '-all-time')).filter(fits);
+    return {rows, files:[], fits, cachedCards, offset:0, pending:[], seen:new Set(), allTime:true};
+  }
   let rows = [];
   if(byYear){
     const parts = await Promise.all(years.map(year => readRankedCatalog(media + '-' + year)));
@@ -86,7 +90,8 @@ async function loadRankedImdbPage(search){
       setState('empty', 'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
     }
     search.unavailable = false;
-    els.resultCount.textContent = state.lastResults.length + ' αποτελέσματα';
+    els.resultCount.textContent = state.lastResults.length + ' αποτελέσματα' +
+      (reader.allTime ? ' · Όλες οι χρονιές · 25.000+ ψήφοι IMDb' : '');
     els.loadMoreRow.style.display = reader.pending.length || reader.offset < reader.rows.length || reader.files.length ? 'flex' : 'none';
   }catch(error){
     if(state.ratingSearch !== search) return;
