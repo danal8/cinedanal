@@ -1783,7 +1783,8 @@ async function fetchRatingBatch(search){
   const firstPage = await fetchPage(first);
   // TMDb paginates at most 500 pages.
   const totalPages = Math.min(firstPage.totalPages, 500);
-  const last = Math.min(first + RATING_PAGES_PER_BATCH - 1, totalPages);
+  const pageCount = first === 1 ? 1 : RATING_PAGES_PER_BATCH;
+  const last = Math.min(first + pageCount - 1, totalPages);
   const pages = [firstPage, ...await Promise.all(
     Array.from({length: Math.max(0, last - first)}, (_, i) => fetchPage(first + i + 1))
   )];
@@ -1797,7 +1798,7 @@ async function fetchRatingBatch(search){
   const items = [...candidates.values()];
   const ratings = new Map(items.map(item => [item.id, getCachedRating(search.mediaType, item.id)]));
   const missing = items.filter(item => ratings.get(item.id) === undefined);
-  const fetched = await fetchRatingsBatch(missing.map(item => ({...item, _mediaTypeOverride: search.mediaType})));
+  const fetched = missing.length ? await fetchRatingsBatch(missing.map(item => ({...item, _mediaTypeOverride: search.mediaType}))) : [];
   missing.forEach((item, index) => {
     const rating = fetched[index];
     if(!rating) return;
@@ -1823,75 +1824,28 @@ async function fetchRatingBatch(search){
   return { matches, nextPage: unavailable ? first : Math.max(first + 1, last + 1), totalPages, unavailable };
 }
 
-async function loadSortedRatingResults(search){
-  while(state.ratingSearch === search && !search.sorted){
-    els.resultCount.textContent = `Έλεγχος βαθμολογιών · σελίδα ${search.nextPage}`;
-    const batch = await fetchRatingBatch(search);
-    if(state.ratingSearch !== search) return;
-    search.matches.push(...batch.matches);
-    search.nextPage = batch.nextPage;
-    search.unavailable = batch.unavailable;
-    if(batch.unavailable){
-      setState('error', 'Ο έλεγχος βαθμολογιών σταμάτησε προσωρινά. Πάτησε «Δοκιμή ξανά» για να συνεχίσει.');
-      els.resultCount.textContent = '';
-      els.loadMoreBtn.textContent = 'Δοκιμή ξανά';
-      els.loadMoreRow.style.display = 'flex';
-      return;
-    }
-    if(batch.nextPage > batch.totalPages){
-      search.matches.sort((a, b) => b[search.key] - a[search.key]);
-      search.sorted = true;
-    }
-  }
-  if(state.ratingSearch !== search) return;
-
-  const start = state.lastResults.length;
-  const results = search.matches.slice(start, start + 20);
-  if(!search.matches.length){
-    setState('empty', 'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
-  } else {
-    state.lastResults = state.lastResults.concat(results);
-    renderResultsSkeleton(results, start > 0);
-    enrichTitleMetadata(results);
-  }
-  els.resultCount.textContent = `${state.lastResults.length} από ${search.matches.length} αποτελέσματα`;
-  els.loadMoreBtn.textContent = 'Φόρτωση περισσότερων';
-  els.loadMoreRow.style.display = state.lastResults.length < search.matches.length ? 'flex' : 'none';
-}
-
 async function loadRatingResults(search){
   state.mediaType = search.mediaType;
-  if(search.key){
-    try{
-      await loadSortedRatingResults(search);
-    }catch(error){
-      if(state.ratingSearch !== search) return;
-      search.unavailable = true;
-      setState('error', 'Η φόρτωση βαθμολογιών απέτυχε προσωρινά. Μπορείς να συνεχίσεις από το ίδιο σημείο.');
-      els.resultCount.textContent = '';
-      els.loadMoreBtn.textContent = 'Δοκιμή ξανά';
-      els.loadMoreRow.style.display = 'flex';
-    }
-    return;
-  }
   const batch = await fetchRatingBatch(search);
   if(state.ratingSearch !== search) return;
   search.nextPage = batch.nextPage;
   search.unavailable = batch.unavailable;
   search.hasMore = batch.unavailable || batch.nextPage <= batch.totalPages;
+  const hadResults = state.lastResults.length > 0;
+  if(search.key) batch.matches.sort((a, b) => b[search.key] - a[search.key]);
   state.lastResults = state.lastResults.concat(batch.matches);
-
-  if(state.lastResults.length){
-    renderResultsSkeleton(state.lastResults);
-    enrichTitleMetadata(state.lastResults);
-  } else {
+  if(batch.matches.length){
+    renderResultsSkeleton(batch.matches, hadResults);
+    enrichTitleMetadata(batch.matches);
+  } else if(!hadResults){
     setState('empty', search.hasMore
       ? 'Δεν βρέθηκαν τίτλοι στις σελίδες που ελέγχθηκαν.'
       : 'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
   }
+  const count = `${state.lastResults.length} αποτελέσματα${search.hasMore ? ' μέχρι τώρα' : ''}`;
   els.resultCount.textContent = batch.unavailable
-    ? `${state.lastResults.length} αποτελέσματα · Ορισμένες βαθμολογίες δεν φορτώθηκαν`
-    : `${state.lastResults.length} αποτελέσματα${search.hasMore ? ' μέχρι τώρα' : ''}`;
+    ? `${count} · Ορισμένες βαθμολογίες δεν φορτώθηκαν`
+    : search.key && state.lastResults.length ? `${count} · Ταξινόμηση ανά φόρτωση` : count;
   els.loadMoreRow.style.display = search.hasMore ? 'flex' : 'none';
   els.loadMoreBtn.textContent = batch.unavailable ? 'Δοκιμή ξανά' : 'Φόρτωση περισσότερων';
 }
@@ -1952,7 +1906,7 @@ async function runSearch(){
     if(key || minimum > 0){
       const search = {
         mediaType: state.mediaType, sortMode, key, minimum, nextPage: 1,
-        filters: ratingSearchFilters(), checkedIds: new Set(), matches: [], sorted: false,
+        filters: ratingSearchFilters(), checkedIds: new Set(),
       };
       state.lastResults = [];
       state.ratingSearch = search;
