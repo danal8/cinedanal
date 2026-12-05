@@ -1229,7 +1229,7 @@ function renderResultsSkeleton(items, append=false){
     });
     card.addEventListener('click', () => {
       state.mediaType = itemMediaType;
-      openModal(item.id, title);
+      openModal(item.id, title, { posterPath: item.poster_path });
     });
     els.results.appendChild(card);
   });
@@ -1322,8 +1322,11 @@ function applyImdbResult(item, imdbRating, metascore){
 }
 
 let clearQueryWhenTitleCloses = false;
+let modalRequestId = 0;
 
 async function openModal(tmdbId, englishTitle, options = {}){
+  const requestId = ++modalRequestId;
+  const mediaType = state.mediaType;
   const wasClosed = els.modalOverlay.classList.contains('hidden');
   if(wasClosed){
     clearQueryWhenTitleCloses = options.fromLiveSearch === true;
@@ -1334,10 +1337,11 @@ async function openModal(tmdbId, englishTitle, options = {}){
   }
   els.modalContent.innerHTML = '<div class="modal-loading">Φόρτωση...</div>';
   try{
-    const details = await tmdbFetch(`/${state.mediaType}/${tmdbId}`, {
+    const details = await tmdbFetch(`/${mediaType}/${tmdbId}`, {
       append_to_response: 'external_ids,credits,videos,recommendations,watch/providers,release_dates',
       language: 'el-GR',
     });
+    if(requestId !== modalRequestId) return;
     const greekTitle = details.title || details.name;
     const title = englishTitle || greekTitle;
     const date = details.release_date || details.first_air_date || '';
@@ -1349,14 +1353,15 @@ async function openModal(tmdbId, englishTitle, options = {}){
       const MONTHS = ['Ιαν','Φεβ','Μαρ','Απρ','Μάι','Ιουν','Ιουλ','Αυγ','Σεπ','Οκτ','Νοε','Δεκ'];
       return `${parseInt(dd)} ${MONTHS[parseInt(m)-1]} ${y}`;
     };
-    const poster = posterUrl(details.poster_path);
+    const posterPath = options.posterPath || details.poster_path;
+    const poster = posterUrl(posterPath);
     const genres = (details.genres || []).map(g => g.name).join(' · ');
 
     const credits = details.credits || {};
-    const director = state.mediaType === 'movie'
+    const director = mediaType === 'movie'
       ? (credits.crew || []).find(c => c.job === 'Director')
       : null;
-    const creators = state.mediaType === 'tv' ? (details.created_by || []) : [];
+    const creators = mediaType === 'tv' ? (details.created_by || []) : [];
     const personLink = (id, name) => `<span class="person-link" data-person-id="${id}" data-person-name="${(name||'').replace(/"/g,'&quot;')}">${name}</span>`;
     const directorNames = director
       ? personLink(director.id, director.name)
@@ -1367,10 +1372,10 @@ async function openModal(tmdbId, englishTitle, options = {}){
     const langCode = details.original_language;
     const LANG_NAMES = { en:'Αγγλικά', el:'Ελληνικά', fr:'Γαλλικά', de:'Γερμανικά', es:'Ισπανικά', it:'Ιταλικά', ja:'Ιαπωνικά', ko:'Κορεατικά', zh:'Κινεζικά', ru:'Ρωσικά', hi:'Χίντι', pt:'Πορτογαλικά', tr:'Τουρκικά', sv:'Σουηδικά', da:'Δανικά', no:'Νορβηγικά', pl:'Πολωνικά', nl:'Ολλανδικά' };
     const langName = LANG_NAMES[langCode] || langCode;
-    const runtimeMinutes = getTitleRuntimeMinutes(details, state.mediaType);
-    setCachedRuntime(state.mediaType, tmdbId, runtimeMinutes);
-    updateRuntimeCards(state.mediaType, tmdbId, runtimeMinutes);
-    const runtime = state.mediaType === 'movie'
+    const runtimeMinutes = getTitleRuntimeMinutes(details, mediaType);
+    setCachedRuntime(mediaType, tmdbId, runtimeMinutes);
+    updateRuntimeCards(mediaType, tmdbId, runtimeMinutes);
+    const runtime = mediaType === 'movie'
       ? formatTitleRuntime(runtimeMinutes, 'movie')
       : `${details.number_of_seasons || '—'} σεζόν, ${details.number_of_episodes || '?'} επεισόδια · ${formatTitleRuntime(runtimeMinutes, 'tv')}`;
     const imdbId = details.external_ids && details.external_ids.imdb_id;
@@ -1384,12 +1389,13 @@ async function openModal(tmdbId, englishTitle, options = {}){
     // TMDb video results are language-filtered; try English unless an official Greek trailer exists.
     if(!findVideo(videos, 'Trailer', true)){
       try{
-        const englishData = await tmdbFetch(`/${state.mediaType}/${tmdbId}/videos`, { language: 'en-US' });
+        const englishData = await tmdbFetch(`/${mediaType}/${tmdbId}/videos`, { language: 'en-US' });
         englishVideos = Array.isArray(englishData?.results) ? englishData.results : [];
       }catch(e){
         console.warn('English trailer lookup failed:', e);
       }
     }
+    if(requestId !== modalRequestId) return;
     const recs = filterLanguages((details.recommendations && details.recommendations.results) || []).slice(0, 6);
     const providersData = details['watch/providers'] || { results: {} };
     const grProviders = (providersData.results && providersData.results.GR) || null;
@@ -1411,7 +1417,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
     const shareText = `${title} (${year})${imdbUrl ? ' — ' + imdbUrl : ''}`;
     const encodedShareText = encodeURIComponent(shareText);
     const releaseDates = details.release_dates && details.release_dates.results;
-    const gbRelease = state.mediaType === 'movie' && releaseDates
+    const gbRelease = mediaType === 'movie' && releaseDates
       ? releaseDates.find(r => r.iso_3166_1 === 'GB')
       : null;
     const certifiedRelease = gbRelease && gbRelease.release_dates
@@ -1437,7 +1443,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
           </div>
           <div class="modal-genres">${genres || ''}</div>
           <div class="modal-credits">
-            ${directorNames ? `<div><span class="credits-label">${state.mediaType === 'movie' ? 'Σκηνοθεσία' : 'Δημιουργία'}:</span> ${directorNames}</div>` : ''}
+            ${directorNames ? `<div><span class="credits-label">${mediaType === 'movie' ? 'Σκηνοθεσία' : 'Δημιουργία'}:</span> ${directorNames}</div>` : ''}
             ${topCast ? `<div><span class="credits-label">Πρωταγωνιστούν:</span> ${topCast}</div>` : ''}
             ${countries.length ? `<div><span class="credits-label">Χώρα:</span> ${countries.join(', ')}</div>` : ''}
             ${langName ? `<div><span class="credits-label">Γλώσσα:</span> ${langName}</div>` : ''}
@@ -1464,7 +1470,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
           </a>
         </div>
         <div class="modal-overview">${details.overview || 'Δεν υπάρχει διαθέσιμη περίληψη.'}</div>
-        ${state.mediaType === 'tv' && details.seasons && details.seasons.length ? `
+        ${mediaType === 'tv' && details.seasons && details.seasons.length ? `
           <div class="modal-recs-title">Επεισόδια</div>
           <select id="seasonSelect" class="season-select">
             ${details.seasons.filter(s => s.season_number > 0).map(s => {
@@ -1479,7 +1485,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
           <div class="modal-recs-title">Παρόμοιοι τίτλοι</div>
           <div class="modal-recs-row">
             ${recs.map(r => `
-              <div class="rec-card" tabindex="0" role="button" data-rec-id="${r.id}" data-rec-title="${(r.title || r.name || '').replace(/"/g, '&quot;')}">
+              <div class="rec-card" tabindex="0" role="button" data-rec-id="${r.id}" data-rec-poster="${r.poster_path || ''}" data-rec-title="${(r.title || r.name || '').replace(/"/g, '&quot;')}">
                 ${r.poster_path ? `<img src="${posterUrl(r.poster_path)}" alt="${r.title || r.name}" loading="lazy">` : `<div class="rec-noimg">${r.title || r.name || ''}</div>`}
                 <div class="rec-title">${r.title || r.name || ''}</div>
               </div>
@@ -1489,7 +1495,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
       </div>
     `;
 
-    const modalBkKey = wlKey(tmdbId, state.mediaType);
+    const modalBkKey = wlKey(tmdbId, mediaType);
     const modalBkBtn = document.getElementById('modalBookmarkBtn');
     function updateModalBkBtn(){
       const saved = state.watchlistIds.has(modalBkKey);
@@ -1498,7 +1504,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
     }
     updateModalBkBtn();
     modalBkBtn.onclick = async () => {
-      await toggleWatchlist({ id: tmdbId, mediaType: state.mediaType, title, poster_path: details.poster_path || null, date, vote_average: details.vote_average || null });
+      await toggleWatchlist({ id: tmdbId, mediaType, title, poster_path: posterPath || null, date, vote_average: details.vote_average || null });
       updateModalBkBtn();
     };
 
@@ -1506,7 +1512,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
       card.addEventListener('click', () => {
         const id = card.getAttribute('data-rec-id');
         const t = card.getAttribute('data-rec-title');
-        openModal(id, t);
+        openModal(id, t, { posterPath: card.dataset.recPoster });
       });
     });
 
@@ -1566,7 +1572,8 @@ async function openModal(tmdbId, englishTitle, options = {}){
     }
 
     if(imdbId){
-      fetchRatings(tmdbId, state.mediaType, imdbId).then(({ imdbRating, metascore }) => {
+      fetchRatings(tmdbId, mediaType, imdbId).then(({ imdbRating, metascore }) => {
+        if(requestId !== modalRequestId) return;
         const badge = document.getElementById('modalImdbBadge');
         const metaBadge = document.getElementById('modalMetaBadge');
         if(badge){
@@ -1584,11 +1591,13 @@ async function openModal(tmdbId, englishTitle, options = {}){
       }).catch(() => {});
     }
   }catch(e){
+    if(requestId !== modalRequestId) return;
     els.modalContent.innerHTML = '<div class="modal-loading">Δεν φορτώθηκαν οι λεπτομέρειες. Δοκίμασε ξανά.</div>';
   }
 }
 
 function closeModal(fromPopState){
+  modalRequestId++;
   els.modalOverlay.classList.add('hidden');
   if(clearQueryWhenTitleCloses){
     els.query.value = '';
@@ -2379,7 +2388,7 @@ async function openPersonModal_load(personId, fallbackName){
           const role = c.character ? `ως ${c.character}` : (c.job || '');
           const poster = posterUrl(c.poster_path);
           return `
-            <div class="person-filmo-item" data-filmo-id="${c.id}" data-filmo-type="${c.media_type}" data-filmo-title="${t.replace(/"/g,'&quot;')}">
+            <div class="person-filmo-item" data-filmo-id="${c.id}" data-filmo-poster="${c.poster_path || ''}" data-filmo-type="${c.media_type}" data-filmo-title="${t.replace(/"/g,'&quot;')}">
               ${poster ? `<img class="person-filmo-poster" src="${poster}" alt="${t}" loading="lazy">` : `<div class="person-filmo-poster-placeholder"></div>`}
               <div class="person-filmo-info">
                 <div class="person-filmo-title-text">${t}</div>
@@ -2399,7 +2408,7 @@ async function openPersonModal_load(personId, fallbackName){
         if(mt !== 'movie' && mt !== 'tv') return;
         closePersonModal(true); // true = μην κάνεις history.back(), το openModal θα προσθέσει τη δική του κατάσταση
         state.mediaType = mt;
-        openModal(id, t);
+        openModal(id, t, { posterPath: el.dataset.filmoPoster });
       });
     });
   }catch(e){
@@ -2434,6 +2443,7 @@ async function fetchSuggestions(q){
     id: r.id, kind: mt, title: r.title || r.name,
     sub: (r.release_date || r.first_air_date || '').slice(0,4) || '—',
     poster: posterUrl(r.poster_path),
+    posterPath: r.poster_path,
   }));
 }
 
@@ -2461,7 +2471,7 @@ function renderSuggestions(items){
         openPersonModal_load(it.id, it.title);
       } else {
         state.mediaType = it.kind;
-        openModal(it.id, it.title, { fromLiveSearch: true });
+        openModal(it.id, it.title, { fromLiveSearch: true, posterPath: it.posterPath });
       }
     });
   });
