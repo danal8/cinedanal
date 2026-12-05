@@ -50,3 +50,15 @@ if not all(len(manifest[k]) > 75 for k in ("movie", "tv")):
 for kind, entries in all_time.items():
     entries.sort(key=lambda row: (-row[0], -row[1], row[2]))
     (root / f"{kind}-all-time.json").write_text(json.dumps(entries, ensure_ascii=False, separators=(",", ":")))
+
+# Prior of 1,000 votes at 7.0 dampens small samples without excluding titles.
+for kind in ("movie", "tv"):
+    ranked = [row for (media, _), rows_for_score in buckets.items()
+              if media == kind for row in rows_for_score]
+    ranked.sort(key=lambda r: (-(r[0] * r[1] + 70000) / (r[1] + 1000), -r[1], r[2]))
+    files = []
+    for offset in range(0, len(ranked), 2000):
+        name = f"{kind}-weighted-{offset // 2000}"
+        (root / f"{name}.json").write_text(json.dumps(ranked[offset:offset+2000], ensure_ascii=False, separators=(",", ":")))
+        files.append(name)
+    (root / f"{kind}-weighted.json").write_text(json.dumps(files))
