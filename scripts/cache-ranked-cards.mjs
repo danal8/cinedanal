@@ -1,0 +1,29 @@
+import {readFile, writeFile} from 'node:fs/promises';
+
+const year = new Date().getUTCFullYear();
+const keys = [];
+for(const kind of ['movie','tv']){
+  const rows = JSON.parse(await readFile(`data/imdb-catalog/${kind}-${year}.json`));
+  for(const row of rows.slice(0,240)) keys.push([kind,row[2]]);
+}
+const cards = {};
+await Promise.all(Array.from({length:8}, async () => {
+  for(let entry; (entry = keys.shift()); ){
+    const [kind, id] = entry;
+    try{
+      const response = await fetch('https://odtbtugzilxsfqxlpofq.supabase.co/functions/v1/cinedanal-api', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'tmdb', path:'/find/'+id, params:{language:'en-US',external_source:'imdb_id'}}),
+        signal:AbortSignal.timeout(20000)
+      });
+      if(!response.ok) continue;
+      const data = await response.json();
+      const items = data[kind+'_results'];
+      if(!Array.isArray(items)) continue;
+      const card = items[0];
+      if(card){ delete card.overview; delete card.backdrop_path; }
+      cards[id] = card || null;
+    }catch{ /* Uncached cards are resolved when the catalog is browsed. */ }
+  }
+}));
+await writeFile('data/imdb-catalog/front-cards.json',JSON.stringify(cards));

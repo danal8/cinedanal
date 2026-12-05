@@ -750,6 +750,7 @@
 
 <footer>CineDanal — δεδομένα από TMDb, OMDb και JustWatch. Αυτό το προϊόν χρησιμοποιεί το TMDb API, αλλά δεν υποστηρίζεται ούτε πιστοποιείται από το TMDb. Προσωπικό, μη εμπορικό εργαλείο.</footer>
 
+<script src="ranked-imdb.js"></script>
 <script>
 // Το sw.js δεν κάνει caching, οπότε οι ενημερώσεις παραμένουν άμεσες.
 if('serviceWorker' in navigator){
@@ -1850,6 +1851,7 @@ function sortLoadedRatingCards(key){
 const RATING_RESULTS_PER_LOAD = 15;
 
 async function loadRatingResults(search){
+  if(search.key === '_imdbRating') return loadRankedImdbPage(search);
   const before = state.lastResults.length;
   els.loadMoreBtn.disabled = true;
   els.loadMoreBtn.textContent = 'Φόρτωση...';
@@ -2152,7 +2154,7 @@ async function autoLoadTrendingPreview(){
   // Show trending titles immediately, then fill ratings using the existing cache/fallback.
   try{
     const { results, totalPages } = await fetchRawPage(1);
-    if(!results.length) return;
+    if(!results.length || state.ratingSearch) return;
     state.currentPage = 1;
     state.totalPages = totalPages;
     state.lastResults = results;

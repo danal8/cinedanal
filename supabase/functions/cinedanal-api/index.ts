@@ -28,9 +28,9 @@ function json(data: unknown, status = 200) {
   });
 }
 
-const allowedPath = /^\/(trending\/(movie|tv)\/week|search\/(movie|tv|person)|discover\/(movie|tv)|genre\/(movie|tv)\/list|movie\/\d+(\/release_dates)?|tv\/\d+(\/season\/\d+)?|tv\/on_the_air|person\/\d+)$/;
+const allowedPath = /^\/(find\/tt\d+|trending\/(movie|tv)\/week|search\/(movie|tv|person)|discover\/(movie|tv)|genre\/(movie|tv)\/list|movie\/\d+(\/release_dates)?|tv\/\d+(\/season\/\d+)?|tv\/on_the_air|person\/\d+)$/;
 const allowedParams = new Set([
-  "query","page","language","sort_by","vote_count.gte","with_genres","with_original_language",
+  "external_source","query","page","language","sort_by","vote_count.gte","with_genres","with_original_language",
   "primary_release_date.gte","primary_release_date.lte","first_air_date.gte","first_air_date.lte",
   "certification_country","certification.lte","append_to_response",
 ]);

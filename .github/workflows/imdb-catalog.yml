@@ -16,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python scripts/build-imdb-catalog.py
+      - run: node scripts/cache-ranked-cards.mjs
       - run: |
           git config user.name github-actions
           git config user.email github-actions@users.noreply.github.com
