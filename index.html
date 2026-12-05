@@ -134,6 +134,7 @@
   .field input[type=number]{min-width:100px;}
   .keystatus{font-size:11.5px;color:var(--teal);margin-top:6px;min-height:16px;}
   .field input[type=text]{min-width:220px;}
+  .field #minRating{min-width:0;width:100%;}
   .field.grow{flex:1;}
 
   .suggest-dropdown{
@@ -183,9 +184,6 @@
   }
   .chip:hover{border-color:var(--gold-dim);color:var(--text);}
   .chip.active{background:var(--gold);border-color:var(--gold);color:#1a1200;font-weight:600;}
-  .range-row{display:flex;align-items:center;gap:8px;}
-  .range-row input[type=range]{accent-color:var(--gold);width:130px;}
-  .range-val{font-family:'IBM Plex Mono';font-size:12.5px;color:var(--gold);min-width:28px;}
   button.go{
     background:var(--gold);color:#1a1200;border:none;padding:10px 22px;border-radius:7px;
     font-weight:600;cursor:pointer;font-size:13.5px;letter-spacing:.3px;
@@ -513,9 +511,6 @@
 
     .controls > .field > label,
     #advancedFilters > .field > label{font-size:9.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-    .controls .range-row{gap:4px;}
-    .controls .range-row input[type=range]{width:100%;min-width:0;}
-    .controls .range-val{font-size:11px;min-width:22px;}
     button.go, button.clear{padding:10px 16px;font-size:13px;}
     .list-mode .card{padding:14px 16px 14px 12px;gap:12px;}
     .list-mode .card-title{font-size:18px;line-height:1.3;}
@@ -682,11 +677,9 @@
         <input type="number" id="yearTo" placeholder="π.χ. 2026" min="1900" max="2030">
       </div>
       <div class="field">
-        <label>Ελάχιστο IMDb rating</label>
-        <div class="range-row">
-          <input type="range" id="minRating" min="0" max="10" step="0.5" value="0">
-          <span class="range-val" id="minRatingVal">0.0</span>
-        </div>
+        <label for="minRating">Ελάχιστο IMDb</label>
+        <input type="text" id="minRating" inputmode="decimal" placeholder="π.χ. 7,5"
+          pattern="(?:10(?:[.,]0)?|[0-9](?:[.,][0-9])?)" title="Βαθμολογία από 0 έως 10, με έως ένα δεκαδικό">
       </div>
       <div class="field" id="ageLimitField">
         <label for="ageLimit">Ηλικιακό όριο</label>
@@ -877,7 +870,6 @@ const els = {
   dateFrom: document.getElementById('yearFrom'),
   dateTo: document.getElementById('yearTo'),
   minRating: document.getElementById('minRating'),
-  minRatingVal: document.getElementById('minRatingVal'),
   sortBy: document.getElementById('sortBy'),
   ageLimit: document.getElementById('ageLimit'),
   ageLimitField: document.getElementById('ageLimitField'),
@@ -973,10 +965,6 @@ els.modalClose.addEventListener('click', closeModal);
 els.modalOverlay.addEventListener('click', (e) => { if(e.target === els.modalOverlay) closeModal(); });
 document.addEventListener('keydown', (e) => {
   if(e.key === 'Escape' && !els.modalOverlay.classList.contains('hidden')) closeModal();
-});
-
-els.minRating.addEventListener('input', () => {
-  els.minRatingVal.textContent = parseFloat(els.minRating.value).toFixed(1);
 });
 
 els.mediaType.addEventListener('change', async () => {
@@ -1640,37 +1628,39 @@ function filterLanguages(results){
   return filtered.filter(r => !HIDDEN_LANGS.includes(r.original_language));
 }
 
-async function fetchRawPage(page, overrideSortBy){
+async function fetchRawPage(page, { sortBy, forRatings = false } = {}){
   const q = els.query.value.trim();
-  const sortMode = overrideSortBy || els.sortBy.value;
-  const isRatingSort = sortMode === 'imdb_rating' || sortMode === 'metascore';
+  const selectedSort = sortBy || els.sortBy.value;
+  const hasYear = Boolean(els.dateFrom.value || els.dateTo.value);
+  const sortMode = selectedSort === 'trending' && hasYear ? 'vote_count.desc' : selectedSort;
   const isTrending = sortMode === 'trending';
   const isNewReleases = sortMode === 'primary_release_date.desc';
   // Οι σειρές με νέα επεισόδια δεν ταξινομούνται σωστά από το discover API
   // με βάση την ημερομηνία πρώτης προβολής. Το on_the_air περιλαμβάνει και
   // παλιές σειρές που επέστρεψαν με νέα σεζόν.
-  const useClientFilters = !!q || isTrending || (isNewReleases && state.mediaType === 'tv');
+  const useOnTheAir = isNewReleases && state.mediaType === 'tv' && !(forRatings && hasYear);
+  const useClientFilters = !!q || isTrending || useOnTheAir;
   let data;
   if(q){
     data = await tmdbFetch(`/search/${state.mediaType}`, { query: q, page, language: 'en-US' });
   } else if(isTrending){
     data = await tmdbFetch(`/trending/${state.mediaType}/week`, { page, language: 'en-US' });
-  } else if(isNewReleases && state.mediaType === 'tv'){
+  } else if(useOnTheAir){
     data = await tmdbFetch('/tv/on_the_air', { page, language: 'en-US' });
   } else {
     // Το TMDb θέλει διαφορετικό όνομα πεδίου στο sort_by ανάλογα με τον τύπο όταν
     // ταξινομείς με ημερομηνία: "primary_release_date" για ταινίες, "first_air_date" για σειρές.
     // Αν στείλουμε το λάθος όνομα, το TMDb το αγνοεί σιωπηλά και επιστρέφει απλά δημοφιλή αποτελέσματα.
     let actualSortBy = sortMode;
-    if(!isRatingSort && sortMode === 'primary_release_date.desc' && state.mediaType === 'tv'){
+    if(sortMode === 'primary_release_date.desc' && state.mediaType === 'tv'){
       actualSortBy = 'first_air_date.desc';
     }
     const params = {
-      sort_by: isRatingSort ? 'vote_count.desc' : actualSortBy,
+      sort_by: actualSortBy,
       page,
       // Στις νέες κυκλοφορίες χαμηλώνουμε το όριο ώστε να φαίνονται έγκαιρα
       // οι πολύ πρόσφατοι τίτλοι, χωρίς να εμφανίζονται εντελώς άγνωστες καταχωρίσεις.
-      'vote_count.gte': isRatingSort ? 100 : (isNewReleases ? 5 : 20),
+      'vote_count.gte': forRatings ? undefined : (isNewReleases ? 5 : 20),
       language: 'en-US',
     };
     if(state.selectedGenres.size) params.with_genres = Array.from(state.selectedGenres).join(',');
@@ -1768,69 +1758,94 @@ async function fetchTvPremierePage(page){
   return { results: filterLanguages(data.results || []), totalPages: data.total_pages || 1 };
 }
 
-const RATING_POOL_PAGES = 3; // έως ~60 τίτλοι, για οικονομία στο δωρεάν ημερήσιο όριο
+const RATING_PAGES_PER_BATCH = 3;
 
-async function fetchEnrichedPool(){
-  const sortMode = els.sortBy.value;
-  const isRatingSort = sortMode === 'imdb_rating' || sortMode === 'metascore';
-  const key = sortMode === 'imdb_rating' ? '_imdbRating' : '_metascore';
-  const minRating = parseFloat(els.minRating.value) || 0;
-  const q = els.query.value.trim();
-  const pagesToFetch = q ? [1, 2, 3] : Array.from({length: RATING_POOL_PAGES}, (_, i) => i + 1);
+function minimumImdbRating(){
+  return Number(els.minRating.value.replace(',', '.')) || 0;
+}
 
-  const hasYearFilter = !!(els.dateFrom.value || els.dateTo.value);
+function ratingSearchFilters(){
+  return JSON.stringify([
+    els.mediaType.value, els.query.value.trim(), els.sortBy.value, els.dateFrom.value,
+    els.dateTo.value, minimumImdbRating(), els.ageLimit.value, els.showIndianKorean.checked,
+    state.langFilter, [...state.selectedGenres].sort(),
+  ]);
+}
 
-  // Λογική δεξαμενής:
-  // - Ταξινόμηση IMDb/Metascore: πάντα σταθερή δεξαμενή γνωστών τίτλων (vote_count.desc),
-  //   απαραίτητο για σωστή global ταξινόμηση.
-  // - Trending τώρα + ελάχιστο rating, ΧΩΡΙΣ φίλτρο ετών: σεβόμαστε το Trending κανονικά,
-  //   απλά φιλτράρουμε τα αποτελέσματά του με το ελάχιστο rating.
-  // - Trending τώρα + φίλτρο ετών: το Trending δεν καλύπτει παλιές χρονιές, οπότε πέφτουμε
-  //   πίσω σε vote_count.desc ώστε να βρίσκει πραγματικά αποτελέσματα.
-  // - Νεότερες: σεβόμαστε την ταξινόμηση όπως είναι (ήδη υποστηρίζει φίλτρο ετών σωστά).
-  let poolSortOverride;
-  if(isRatingSort){
-    poolSortOverride = 'vote_count.desc';
-  } else if(minRating > 0 && sortMode === 'trending' && hasYearFilter){
-    poolSortOverride = 'vote_count.desc';
-  } else {
-    poolSortOverride = undefined; // σεβόμαστε την επιλεγμένη ταξινόμηση (Trending / Νεότερες)
-  }
-  const pageResults = await Promise.all(pagesToFetch.map(p => fetchRawPage(p, poolSortOverride).catch(() => ({ results: [] }))));
-  let pool = [];
-  const seenIds = new Set();
-  for(const pr of pageResults){
-    for(const item of pr.results){
-      if(!seenIds.has(item.id)){
-        seenIds.add(item.id);
-        pool.push(item);
-      }
+async function fetchRatingBatch(search){
+  const first = search.nextPage;
+  const sortBy = search.key ? 'vote_count.desc' : search.sortMode;
+  const fetchPage = page => fetchRawPage(page, { sortBy, forRatings: true });
+  const firstPage = await fetchPage(first);
+  // TMDb paginates at most 500 pages.
+  const totalPages = Math.min(firstPage.totalPages, 500);
+  const last = Math.min(first + RATING_PAGES_PER_BATCH - 1, totalPages);
+  const pages = [firstPage, ...await Promise.all(
+    Array.from({length: Math.max(0, last - first)}, (_, i) => fetchPage(first + i + 1))
+  )];
+  const candidates = new Map();
+  for(const page of pages){
+    for(const item of page.results){
+      if(!search.checkedIds.has(item.id)) candidates.set(item.id, item);
     }
   }
 
-  const ratings = await fetchRatingsBatch(pool);
-  pool.forEach((r, i) => {
-    r._imdbRating = ratings[i].imdbRating ? parseFloat(ratings[i].imdbRating) : null;
-    r._metascore = ratings[i].metascore ? parseInt(ratings[i].metascore) : null;
+  const items = [...candidates.values()];
+  const ratings = new Map(items.map(item => [item.id, getCachedRating(search.mediaType, item.id)]));
+  const missing = items.filter(item => ratings.get(item.id) === undefined);
+  const fetched = await fetchRatingsBatch(missing.map(item => ({...item, _mediaTypeOverride: search.mediaType})));
+  missing.forEach((item, index) => {
+    const rating = fetched[index];
+    if(!rating) return;
+    if(!rating.transientError) setCachedRating(search.mediaType, item.id, rating.imdbRating, rating.metascore);
+    ratings.set(item.id, rating);
   });
-
-  if(minRating > 0){
-    pool = pool.filter(r => r._imdbRating !== null && r._imdbRating >= minRating);
+  const matches = [];
+  let unavailable = false;
+  for(const item of items){
+    const rating = ratings.get(item.id);
+    item._imdbRating = Number(rating?.imdbRating) || null;
+    item._metascore = Number(rating?.metascore) || null;
+    if((!rating || rating.transientError) &&
+       ((search.minimum > 0 && item._imdbRating === null) || (search.key && item[search.key] === null))){
+      unavailable = true;
+      continue;
+    }
+    search.checkedIds.add(item.id);
+    if(search.minimum > 0 && (item._imdbRating === null || item._imdbRating < search.minimum)) continue;
+    if(search.key && item[search.key] === null) continue;
+    matches.push(item);
   }
-  if(isRatingSort){
-    pool = pool.filter(r => r[key] !== null).sort((a, b) => b[key] - a[key]);
-  }
-  return pool;
+  return { matches, nextPage: unavailable ? first : Math.max(first + 1, last + 1), totalPages, unavailable };
 }
 
-function isRatingSortMode(){
-  return els.sortBy.value === 'imdb_rating' || els.sortBy.value === 'metascore';
-}
-function needsPool(){
-  return isRatingSortMode() || parseFloat(els.minRating.value) > 0;
+async function loadRatingResults(search){
+  state.mediaType = search.mediaType;
+  const batch = await fetchRatingBatch(search);
+  if(state.ratingSearch !== search) return;
+  search.nextPage = batch.nextPage;
+  search.unavailable = batch.unavailable;
+  search.hasMore = batch.unavailable || batch.nextPage <= batch.totalPages;
+  state.lastResults = state.lastResults.concat(batch.matches);
+  if(search.key) state.lastResults.sort((a, b) => b[search.key] - a[search.key]);
+
+  if(state.lastResults.length){
+    renderResultsSkeleton(state.lastResults);
+    enrichTitleMetadata(state.lastResults);
+  } else {
+    setState('empty', search.hasMore
+      ? 'Δεν βρέθηκαν τίτλοι στις σελίδες που ελέγχθηκαν.'
+      : 'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
+  }
+  els.resultCount.textContent = batch.unavailable
+    ? `${state.lastResults.length} αποτελέσματα · Ορισμένες βαθμολογίες δεν φορτώθηκαν`
+    : `${state.lastResults.length} αποτελέσματα${search.hasMore ? ' μέχρι τώρα' : ''}`;
+  els.loadMoreRow.style.display = search.hasMore ? 'flex' : 'none';
+  els.loadMoreBtn.textContent = batch.unavailable ? 'Δοκιμή ξανά' : 'Φόρτωση περισσότερων';
 }
 
 async function runSearch(){
+  if(!els.minRating.reportValidity()) return;
   els.query.blur(); // κλείνει το πληκτρολόγιο κινητού, αλλιώς μπλοκάρει το scroll
   window.scrollTo(0, 0); // άμεσο (όχι smooth) ώστε να μη διακόπτεται από κάτι ενδιάμεσο
   // Σημαντικό: επαναφέρουμε πάντα το mediaType σε ό,τι δείχνει το dropdown "Τύπος".
@@ -1849,7 +1864,7 @@ async function runSearch(){
   state.currentPage = 1;
   state.sourcePage = 1;
   state.hasMoreResults = false;
-  state.ratingPool = null;
+  state.ratingSearch = null;
   state.omdbLimitReached = false;
   state.seenResultIds = new Set();
 
@@ -1879,13 +1894,21 @@ async function runSearch(){
   }
 
   try{
+    const sortMode = els.sortBy.value;
+    const key = sortMode === 'imdb_rating' ? '_imdbRating' : sortMode === 'metascore' ? '_metascore' : null;
+    const minimum = minimumImdbRating();
+    if(key || minimum > 0){
+      const search = {
+        mediaType: state.mediaType, sortMode, key, minimum, nextPage: 1,
+        filters: ratingSearchFilters(), checkedIds: new Set(),
+      };
+      state.lastResults = [];
+      state.ratingSearch = search;
+      await loadRatingResults(search);
+      return;
+    }
     let results, totalPages;
-    if(needsPool()){
-      const pool = await fetchEnrichedPool();
-      state.ratingPool = pool;
-      results = pool.slice(0, 20);
-      totalPages = Math.max(1, Math.ceil(pool.length / 20));
-    } else if(isTvNewReleaseMode()){
+    if(isTvNewReleaseMode()){
       const batch = await fetchTvNewReleaseBatch(state.sourcePage);
       results = batch.results;
       totalPages = batch.totalPages;
@@ -1934,24 +1957,30 @@ async function loadMore(){
   els.loadMoreBtn.disabled = true;
   els.loadMoreBtn.textContent = 'Φόρτωση...';
   try{
-    state.currentPage += 1;
+    if(state.ratingSearch){
+      if(state.ratingSearch.filters !== ratingSearchFilters()){
+        await runSearch();
+      } else {
+        await loadRatingResults(state.ratingSearch);
+      }
+      return;
+    }
+    const nextPage = state.currentPage + 1;
     let results;
-    if(needsPool() && state.ratingPool){
-      const start = (state.currentPage - 1) * 20;
-      results = state.ratingPool.slice(start, start + 20);
-    } else if(isTvNewReleaseMode()){
+    if(isTvNewReleaseMode()){
       const batch = await fetchTvNewReleaseBatch(state.sourcePage);
       results = batch.results;
       state.sourcePage = batch.nextSourcePage;
       state.hasMoreResults = state.sourcePage <= batch.totalPages;
     } else {
-      ({ results } = await fetchRawPage(state.currentPage));
+      ({ results } = await fetchRawPage(nextPage));
     }
     results = results.filter(r => {
       if(state.seenResultIds.has(r.id)) return false;
       state.seenResultIds.add(r.id);
       return true;
     });
+    state.currentPage = nextPage;
     state.lastResults = state.lastResults.concat(results);
     renderResultsSkeleton(results, true);
     enrichWithImdb(results);
@@ -1963,10 +1992,10 @@ async function loadMore(){
       els.loadMoreRow.style.display = 'none';
     }
   }catch(e){
-    // αν αποτύχει, απλά άσε το κουμπί ενεργό για νέα προσπάθεια
+    els.resultCount.textContent = 'Η φόρτωση απέτυχε. Δοκίμασε ξανά.';
   } finally {
     els.loadMoreBtn.disabled = false;
-    els.loadMoreBtn.textContent = 'Φόρτωση περισσότερων';
+    els.loadMoreBtn.textContent = state.ratingSearch?.unavailable ? 'Δοκιμή ξανά' : 'Φόρτωση περισσότερων';
   }
 }
 
@@ -1980,8 +2009,8 @@ async function clearFilters(){
   state.mediaType = 'movie';
   els.dateFrom.value = '';
   els.dateTo.value = '';
-  els.minRating.value = 0;
-  els.minRatingVal.textContent = '0.0';
+  els.minRating.value = '';
+  state.ratingSearch = null;
   els.sortBy.value = 'trending';
   els.ageLimit.value = '';
   updateAgeLimitAvailability();
@@ -2013,7 +2042,7 @@ advancedFilters.appendChild(applyFiltersBtn);
 function positionFilterAction(){
   const editing = window.matchMedia('(max-width:640px)').matches &&
     advancedFilters.classList.contains('open') &&
-    [els.dateFrom, els.dateTo].includes(document.activeElement);
+    [els.dateFrom, els.dateTo, els.minRating].includes(document.activeElement);
   advancedFilters.classList.toggle('keyboard-editing', editing);
   if(!editing) return;
   const viewport = window.visualViewport;
@@ -2037,7 +2066,7 @@ applyFiltersBtn.addEventListener('pointerdown', event => {
 });
 applyFiltersBtn.addEventListener('click', async () => {
   if(els.goBtn.disabled) return;
-  if(!els.dateFrom.reportValidity() || !els.dateTo.reportValidity()) return;
+  if(!els.dateFrom.reportValidity() || !els.dateTo.reportValidity() || !els.minRating.reportValidity()) return;
   if(els.dateFrom.value && els.dateTo.value && Number(els.dateFrom.value) > Number(els.dateTo.value)){
     els.dateTo.setCustomValidity('Το έτος λήξης πρέπει να είναι ίσο ή μεγαλύτερο από το έτος έναρξης.');
     els.dateTo.reportValidity();
