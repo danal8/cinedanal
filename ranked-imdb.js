@@ -7,18 +7,26 @@ async function readRankedCatalog(file){
 }
 
 async function makeImdbReader(search){
-  const [catalog, cachedCards] = await Promise.all([
-    readRankedCatalog(search.mediaType + '-all-time'),
-    readRankedCatalog('front-cards').catch(() => ({})),
-  ]);
+  const media = search.mediaType;
   const from = Number(els.dateFrom.value) || 0;
   const to = Number(els.dateTo.value) || Infinity;
+  const oneYear = from === to;
+  const [catalog, cachedCards, years] = await Promise.all([
+    oneYear ? Promise.resolve([]) : readRankedCatalog(media + '-weighted'),
+    readRankedCatalog('front-cards').catch(() => ({})),
+    oneYear ? readRankedCatalog('years') : Promise.resolve(null),
+  ]);
   const query = els.query.value.trim().toLocaleLowerCase();
-  const rows = catalog.filter(([score, votes, id, title, original, year]) =>
-    votes >= 25000 && score >= search.minimum * 10 && year >= from && year <= to &&
-    (!query || title.toLocaleLowerCase().includes(query) || original.toLocaleLowerCase().includes(query))
-  );
-  return {rows, cachedCards, offset:0, pending:[], seen:new Set(), allTime:!from && to === Infinity};
+  const fits = ([score, votes, id, title, original, year]) =>
+    score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
+    (!query || title.toLocaleLowerCase().includes(query) || original.toLocaleLowerCase().includes(query));
+  let rows = [];
+  if(oneYear && years[media].includes(String(from))){
+    rows = (await readRankedCatalog(media + '-' + from)).filter(fits);
+    const weighted = r => (r[0] * r[1] + 70000) / (r[1] + 1000);
+    rows.sort((a,b) => weighted(b) - weighted(a) || b[1] - a[1] || a[2].localeCompare(b[2]));
+  }
+  return {rows, files:catalog, fits, cachedCards, offset:0, pending:[], seen:new Set()};
 }
 
 async function imdbCard(row, search){
@@ -41,7 +49,13 @@ async function loadRankedImdbPage(search){
   try{
     const reader = search.reader ||= await makeImdbReader(search);
     while(reader.pending.length < 20 && state.ratingSearch === search){
-      if(reader.offset === reader.rows.length) break;
+      if(reader.offset === reader.rows.length){
+        if(!reader.files.length) break;
+        reader.rows = (await readRankedCatalog(reader.files[0])).filter(reader.fits);
+        reader.files.shift();
+        reader.offset = 0;
+        continue;
+      }
       const chunk = reader.rows.slice(reader.offset, reader.offset + 12);
       const cards = await Promise.all(chunk.map(row => imdbCard(row, search)));
       if(state.ratingSearch !== search) return;
@@ -72,8 +86,8 @@ async function loadRankedImdbPage(search){
     }
     search.unavailable = false;
     els.resultCount.textContent = state.lastResults.length + ' αποτελέσματα' +
-      (reader.allTime ? ' · Όλες οι χρονιές · 25.000+ ψήφοι IMDb' : ' · 25.000+ ψήφοι IMDb');
-    els.loadMoreRow.style.display = reader.pending.length || reader.offset < reader.rows.length ? 'flex' : 'none';
+      ' · Κατάταξη βάσει βαθμολογίας και ψήφων IMDb';
+    els.loadMoreRow.style.display = reader.pending.length || reader.offset < reader.rows.length || reader.files.length ? 'flex' : 'none';
   }catch(error){
     if(state.ratingSearch !== search) return;
     search.unavailable = true;
