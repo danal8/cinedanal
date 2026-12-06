@@ -59,7 +59,7 @@ async function imdbCard(row, search){
     const combined = (supportedRating(imdb, row[1], search.reader.established ? 500 : 100) + supportedRating(tmdb, votes, search.reader.established ? 50 : 10)) / 2;
     if(combined < imdb - 0.9) return null;
   }
-  if(await isIndianFilm(item, search.mediaType)) return null;
+  if(await hideRegionalTitle(item, search.mediaType)) return null;
   if(![...state.selectedGenres].every(id => item.genre_ids?.includes(Number(id)))) return null;
   if(search.mediaType === 'movie' && els.ageLimit.value){
     const certification = await getMovieCertification(item.id);

@@ -696,7 +696,7 @@
           <div class="genre-chips" id="genreChips"></div>
           <div class="toggle-row panel-toggle">
             <input type="checkbox" id="showIndianKorean">
-            <label for="showIndianKorean">Εμφάνιση Ινδικών, Κορεατικών, Ιαπωνικών &amp; Κινεζικών τίτλων</label>
+            <label for="showIndianKorean">Εμφάνιση όλων των ασιατικών και τουρκικών παραγωγών</label>
           </div>
         </div>
       </div>
@@ -751,7 +751,7 @@
 
 <footer>CineDanal — δεδομένα από TMDb, OMDb και JustWatch. Αυτό το προϊόν χρησιμοποιεί το TMDb API, αλλά δεν υποστηρίζεται ούτε πιστοποιείται από το TMDb. Προσωπικό, μη εμπορικό εργαλείο.</footer>
 
-<script src="ranked-imdb.js?v=production-country"></script>
+<script src="ranked-imdb.js?v=regional-awards"></script>
 <script>
 // Το sw.js δεν κάνει caching, οπότε οι ενημερώσεις παραμένουν άμεσες.
 if('serviceWorker' in navigator){
@@ -1382,7 +1382,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
       }
     }
     if(requestId !== modalRequestId) return;
-    const recs = (await excludeIndianFilms(filterLanguages(details.recommendations?.results || []).slice(0, 6), mediaType));
+    const recs = (await applyProductionFilter(filterLanguages(details.recommendations?.results || []).slice(0, 6), mediaType));
     if(requestId !== modalRequestId) return;
     const providersData = details['watch/providers'] || { results: {} };
     const grProviders = (providersData.results && providersData.results.GR) || null;
@@ -1615,57 +1615,62 @@ function setState(mode, msg){
   }
 }
 
-function isHindiFilm(item, mediaType){
-  return (item.media_type || mediaType) === 'movie' && item.original_language === 'hi';
-}
+const asianCountries = new Set(
+  'AF AM AZ BH BD BT BN KH CN CY GE HK IN ID IR IQ IL JP JO KZ KW KG LA LB MO MY MV MN MM NP KP OM PK PS PH QA SA SG KR LK SY TW TJ TH TL TR TM AE UZ VN YE'.split(' ')
+);
+const regionalProduction = new Map();
+let awardCatalog;
 
-const indianProductionById = new Map();
-
-async function isIndianFilm(item, mediaType){
-  if((item.media_type || mediaType) !== 'movie') return false;
-  if(isHindiFilm(item, mediaType)) return true;
-  function productionIsIndian(movie){
-    const origins = movie.origin_country || [];
-    const countries = movie.production_countries || [];
-    if(origins.includes('IN') || countries.some(c => c.iso_3166_1 === 'IN')) return true;
-    if(countries.length) return false;
-    return undefined;
-  }
-  const known = productionIsIndian(item);
-  if(known !== undefined) return known;
-  if(!indianProductionById.has(item.id)){
-    const lookup = tmdbFetch('/movie/' + item.id).then(details =>
-      productionIsIndian(details) === true
-    ).catch(error => {
-      indianProductionById.delete(item.id);
+function awardWinners(){
+  if(!awardCatalog){
+    awardCatalog = fetch('data/imdb-catalog/award-winners.json').then(async response => {
+      if(!response.ok) throw Error('Award catalog ' + response.status);
+      const data = await response.json();
+      return {movie:new Set(data.movie), tv:new Set(data.tv)};
+    }).catch(error => {
+      awardCatalog = null;
       throw error;
     });
-    indianProductionById.set(item.id, lookup);
   }
-  return indianProductionById.get(item.id);
+  return awardCatalog;
 }
 
-async function excludeIndianFilms(items, mediaType){
+async function hideRegionalTitle(item, mediaType){
+  if(els.showIndianKorean.checked) return false;
+  const type = item.media_type || mediaType;
+  const countries = title => [
+    ...(title.origin_country || []),
+    ...(title.production_countries || []).map(country => country.iso_3166_1),
+  ].filter(Boolean);
+  let codes = countries(item);
+  if(!codes.length){
+    const key = type + ':' + item.id;
+    if(!regionalProduction.has(key)){
+      regionalProduction.set(key, tmdbFetch('/' + type + '/' + item.id)
+        .then(countries).catch(error => { regionalProduction.delete(key); throw error; }));
+    }
+    codes = await regionalProduction.get(key);
+  }
+  const regional = codes.length ? codes.some(code => asianCountries.has(code))
+    : [...HIDDEN_LANGS, 'tr'].includes(item.original_language);
+  return regional && !(await awardWinners())[type].has(Number(item.id));
+}
+
+async function applyProductionFilter(items, mediaType){
   const kept = [];
   for(let offset = 0; offset < items.length; offset += 10){
     const batch = items.slice(offset, offset + 10);
-    const excluded = await Promise.all(batch.map(item => isIndianFilm(item, mediaType)));
+    const excluded = await Promise.all(batch.map(item => hideRegionalTitle(item, mediaType)));
     kept.push(...batch.filter((item, index) => !excluded[index]));
   }
   return kept;
 }
 
 function filterLanguages(results){
-  results = results.filter(item => !isHindiFilm(item, state.mediaType));
-  // Αποκλείουμε τηλεοπτικές εκπομπές και ριάλιτι από κάθε προβολή τίτλων.
-  // Το φίλτρο εφαρμόζεται πρώτα ώστε να ισχύει και όταν επιλεγεί γλώσσα.
-  let filtered = results.filter(r => {
-    if(state.mediaType !== 'tv') return true;
-    return !(r.genre_ids || []).some(id => EXCLUDED_TV_GENRE_IDS.has(id));
-  });
-  if(state.langFilter) return filtered.filter(r => r.original_language === state.langFilter);
-  if(els.showIndianKorean.checked) return filtered;
-  return filtered.filter(r => !HIDDEN_LANGS.includes(r.original_language));
+  return results.filter(item =>
+    (!state.langFilter || item.original_language === state.langFilter) &&
+    (state.mediaType !== 'tv' || !(item.genre_ids || []).some(id => EXCLUDED_TV_GENRE_IDS.has(id)))
+  );
 }
 
 async function fetchRawPage(page, { sortBy, forRatings = false } = {}){
@@ -1733,7 +1738,7 @@ async function fetchRawPage(page, { sortBy, forRatings = false } = {}){
       });
     }
   }
-  results = await excludeIndianFilms(filterLanguages(results), state.mediaType);
+  results = await applyProductionFilter(filterLanguages(results), state.mediaType);
 
   if(state.mediaType === 'movie' && els.ageLimit.value && useClientFilters){
     const threshold = AGE_ORDER[els.ageLimit.value];
@@ -1795,7 +1800,7 @@ async function fetchTvPremierePage(page){
   if(els.dateFrom.value) params['first_air_date.gte'] = `${els.dateFrom.value}-01-01`;
   if(els.dateTo.value) params['first_air_date.lte'] = `${els.dateTo.value}-12-31`;
   const data = await tmdbFetch('/discover/tv', params);
-  return { results: filterLanguages(data.results || []), totalPages: data.total_pages || 1 };
+  return { results: await applyProductionFilter(filterLanguages(data.results || []), 'tv'), totalPages: data.total_pages || 1 };
 }
 
 const RATING_PAGES_PER_BATCH = 3;
@@ -2471,8 +2476,7 @@ async function openPersonModal_load(personId, fallbackName){
       creditsSource = (data.combined_credits && [...(data.combined_credits.cast || []), ...(data.combined_credits.crew || [])]) || [];
     }
     const seen = new Set();
-    const filmo = creditsSource.filter(c => {
-      if(isHindiFilm(c, c.media_type)) return false;
+    const filmo = await applyProductionFilter(creditsSource.filter(c => {
       if(c.media_type === 'tv' && (c.genre_ids || []).some(id => EXCLUDED_TV_GENRE_IDS.has(id))) return false;
       const key = c.media_type + ':' + c.id;
       if(seen.has(key)) return false;
@@ -2482,7 +2486,7 @@ async function openPersonModal_load(personId, fallbackName){
       const da = a.release_date || a.first_air_date || '';
       const db = b.release_date || b.first_air_date || '';
       return db.localeCompare(da);
-    }); // χωρίς όριο πλέον — ολόκληρη η φιλμογραφία, scrollable στο modal
+    })); // Φιλμογραφία με τα ενεργά φίλτρα.
 
     els.personContent.innerHTML = `
       <div class="person-header">
@@ -2553,7 +2557,7 @@ async function fetchSuggestions(q){
     }));
   }
   const data = await tmdbFetch(`/search/${mt}`, { query: q, language: 'en-US' }).catch(() => ({ results: [] }));
-  return (await excludeIndianFilms(data.results || [], mt)).slice(0, 15).map(r => ({
+  return (await applyProductionFilter(data.results || [], mt)).slice(0, 15).map(r => ({
     id: r.id, kind: mt, title: r.title || r.name,
     sub: (r.release_date || r.first_air_date || '').slice(0,4) || '—',
     poster: posterUrl(r.poster_path),

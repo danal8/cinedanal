@@ -15,6 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Refresh verified award winners
+        continue-on-error: true
+        run: python scripts/refresh-award-winners.py
       - run: python scripts/build-imdb-catalog.py
       - run: node scripts/cache-ranked-cards.mjs
       - run: |
