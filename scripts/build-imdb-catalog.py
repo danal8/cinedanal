@@ -62,3 +62,9 @@ for kind in ("movie", "tv"):
         (root / f"{name}.json").write_text(json.dumps(ranked[offset:offset+2000], ensure_ascii=False, separators=(",", ":")))
         files.append(name)
     (root / f"{kind}-weighted.json").write_text(json.dumps(files))
+
+# Load the high end of the chart in one request. Lower score bands remain paginated.
+for kind in ("movie", "tv"):
+    leaders = [row for score in range(100, 84, -1)
+               for row in buckets[kind, score] if row[1] >= 300]
+    (root / f"{kind}-leaders.json").write_text(json.dumps(leaders, ensure_ascii=False, separators=(",", ":")))
