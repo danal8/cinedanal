@@ -11,20 +11,20 @@ async function makeImdbReader(search){
   const from = Number(els.dateFrom.value) || 0;
   const to = Number(els.dateTo.value) || Infinity;
   const oneYear = from === to;
-  const [catalog, cachedCards, years] = await Promise.all([
-    oneYear ? Promise.resolve([]) : readRankedCatalog(media + '-weighted'),
+  const [years, cachedCards] = await Promise.all([
+    readRankedCatalog('years'),
     readRankedCatalog('front-cards').catch(() => ({})),
-    oneYear ? readRankedCatalog('years') : Promise.resolve(null),
   ]);
+  const catalog = oneYear ? [] : years[media + 'Scores'].filter(n => n >= search.minimum * 10)
+    .sort((a,b) => b-a).map(n => media + '-score-' + n);
   const query = els.query.value.trim().toLocaleLowerCase();
   const fits = ([score, votes, id, title, original, year]) =>
-    score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
+    votes >= 2500 && score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
     (!query || title.toLocaleLowerCase().includes(query) || original.toLocaleLowerCase().includes(query));
   let rows = [];
   if(oneYear && years[media].includes(String(from))){
     rows = (await readRankedCatalog(media + '-' + from)).filter(fits);
-    const weighted = r => (r[0] * r[1] + 70000) / (r[1] + 1000);
-    rows.sort((a,b) => weighted(b) - weighted(a) || b[1] - a[1] || a[2].localeCompare(b[2]));
+
   }
   return {rows, files:catalog, fits, cachedCards, offset:0, pending:[], seen:new Set()};
 }
@@ -42,7 +42,7 @@ async function imdbCard(row, search){
     const certification = await getMovieCertification(item.id);
     if(!(AGE_ORDER[certification] <= AGE_ORDER[els.ageLimit.value])) return null;
   }
-  return {...item, _imdbRating:row[0]/10, _imdbVotes:row[1], _imdbId:imdbId, _mediaTypeOverride:search.mediaType};
+  return {...item, _imdbRating:row[0]/10, _imdbId:imdbId, _mediaTypeOverride:search.mediaType};
 }
 
 async function loadRankedImdbPage(search){
@@ -85,8 +85,7 @@ async function loadRankedImdbPage(search){
       setState('empty', 'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
     }
     search.unavailable = false;
-    els.resultCount.textContent = state.lastResults.length + ' αποτελέσματα' +
-      ' · Κατάταξη βάσει βαθμολογίας και ψήφων IMDb';
+    els.resultCount.textContent = state.lastResults.length + ' αποτελέσματα';
     els.loadMoreRow.style.display = reader.pending.length || reader.offset < reader.rows.length || reader.files.length ? 'flex' : 'none';
   }catch(error){
     if(state.ratingSearch !== search) return;
