@@ -21,6 +21,10 @@ async function makeImdbReader(search){
   const fits = ([score, votes, id, title, original, year]) =>
     votes >= 300 && score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
     (!query || title.toLocaleLowerCase().includes(query) || original.toLocaleLowerCase().includes(query));
+  if(!from && to === Infinity && !query){
+    const rows = (await readRankedCatalog(media + '-all-time')).filter(fits);
+    return {rows, files:[], fits, cachedCards, offset:0, pending:[], seen:new Set(), allTime:true};
+  }
   let rows = [];
   if(oneYear && years[media].includes(String(from))){
     rows = (await readRankedCatalog(media + '-' + from)).filter(fits);
@@ -37,6 +41,7 @@ async function imdbCard(row, search){
     item = data[search.mediaType + '_results']?.[0];
   }
   if(!item || !filterLanguages([item]).length) return null;
+  if(search.reader.allTime && !/^\d{4}-\d{2}-\d{2}$/.test(item.release_date || item.first_air_date || '')) return null;
   if(await isIndianFilm(item, search.mediaType)) return null;
   if(![...state.selectedGenres].every(id => item.genre_ids?.includes(Number(id)))) return null;
   if(search.mediaType === 'movie' && els.ageLimit.value){
