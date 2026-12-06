@@ -751,7 +751,7 @@
 
 <footer>CineDanal — δεδομένα από TMDb, OMDb και JustWatch. Αυτό το προϊόν χρησιμοποιεί το TMDb API, αλλά δεν υποστηρίζεται ούτε πιστοποιείται από το TMDb. Προσωπικό, μη εμπορικό εργαλείο.</footer>
 
-<script src="ranked-imdb.js?v=page-start"></script>
+<script src="ranked-imdb.js?v=production-country"></script>
 <script>
 // Το sw.js δεν κάνει caching, οπότε οι ενημερώσεις παραμένουν άμεσες.
 if('serviceWorker' in navigator){
@@ -1382,7 +1382,8 @@ async function openModal(tmdbId, englishTitle, options = {}){
       }
     }
     if(requestId !== modalRequestId) return;
-    const recs = filterLanguages((details.recommendations && details.recommendations.results) || []).slice(0, 6);
+    const recs = (await excludeIndianFilms(filterLanguages(details.recommendations?.results || []).slice(0, 6), mediaType));
+    if(requestId !== modalRequestId) return;
     const providersData = details['watch/providers'] || { results: {} };
     const grProviders = (providersData.results && providersData.results.GR) || null;
     const streamProviders = grProviders ? (grProviders.flatrate || grProviders.ads || []) : [];
@@ -1618,6 +1619,42 @@ function isHindiFilm(item, mediaType){
   return (item.media_type || mediaType) === 'movie' && item.original_language === 'hi';
 }
 
+const indianProductionById = new Map();
+
+async function isIndianFilm(item, mediaType){
+  if((item.media_type || mediaType) !== 'movie') return false;
+  if(isHindiFilm(item, mediaType)) return true;
+  function productionIsIndian(movie){
+    const origins = movie.origin_country || [];
+    const countries = movie.production_countries || [];
+    if(origins.includes('IN') || countries.some(c => c.iso_3166_1 === 'IN')) return true;
+    if(countries.length) return false;
+    return undefined;
+  }
+  const known = productionIsIndian(item);
+  if(known !== undefined) return known;
+  if(!indianProductionById.has(item.id)){
+    const lookup = tmdbFetch('/movie/' + item.id).then(details =>
+      productionIsIndian(details) === true
+    ).catch(error => {
+      indianProductionById.delete(item.id);
+      throw error;
+    });
+    indianProductionById.set(item.id, lookup);
+  }
+  return indianProductionById.get(item.id);
+}
+
+async function excludeIndianFilms(items, mediaType){
+  const kept = [];
+  for(let offset = 0; offset < items.length; offset += 10){
+    const batch = items.slice(offset, offset + 10);
+    const excluded = await Promise.all(batch.map(item => isIndianFilm(item, mediaType)));
+    kept.push(...batch.filter((item, index) => !excluded[index]));
+  }
+  return kept;
+}
+
 function filterLanguages(results){
   results = results.filter(item => !isHindiFilm(item, state.mediaType));
   // Αποκλείουμε τηλεοπτικές εκπομπές και ριάλιτι από κάθε προβολή τίτλων.
@@ -1696,7 +1733,7 @@ async function fetchRawPage(page, { sortBy, forRatings = false } = {}){
       });
     }
   }
-  results = filterLanguages(results);
+  results = await excludeIndianFilms(filterLanguages(results), state.mediaType);
 
   if(state.mediaType === 'movie' && els.ageLimit.value && useClientFilters){
     const threshold = AGE_ORDER[els.ageLimit.value];
@@ -2516,7 +2553,7 @@ async function fetchSuggestions(q){
     }));
   }
   const data = await tmdbFetch(`/search/${mt}`, { query: q, language: 'en-US' }).catch(() => ({ results: [] }));
-  return (data.results || []).filter(r => !isHindiFilm(r, mt)).slice(0, 15).map(r => ({
+  return (await excludeIndianFilms(data.results || [], mt)).slice(0, 15).map(r => ({
     id: r.id, kind: mt, title: r.title || r.name,
     sub: (r.release_date || r.first_air_date || '').slice(0,4) || '—',
     poster: posterUrl(r.poster_path),

@@ -37,6 +37,7 @@ async function imdbCard(row, search){
     item = data[search.mediaType + '_results']?.[0];
   }
   if(!item || !filterLanguages([item]).length) return null;
+  if(await isIndianFilm(item, search.mediaType)) return null;
   if(![...state.selectedGenres].every(id => item.genre_ids?.includes(Number(id)))) return null;
   if(search.mediaType === 'movie' && els.ageLimit.value){
     const certification = await getMovieCertification(item.id);
