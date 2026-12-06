@@ -612,7 +612,7 @@
     #personOverlay .person-filmo-title-text{font-size:17px;line-height:1.4;white-space:normal;}
     #personOverlay .person-filmo-meta{font-size:14px;line-height:1.5;}
   }
-  #results { overflow-anchor: none; }
+  #results, #loadMoreRow { overflow-anchor: none; }
 </style>
 </head>
 <body>
@@ -751,7 +751,7 @@
 
 <footer>CineDanal — δεδομένα από TMDb, OMDb και JustWatch. Αυτό το προϊόν χρησιμοποιεί το TMDb API, αλλά δεν υποστηρίζεται ούτε πιστοποιείται από το TMDb. Προσωπικό, μη εμπορικό εργαλείο.</footer>
 
-<script src="ranked-imdb.js?v=score-v3"></script>
+<script src="ranked-imdb.js?v=page-start"></script>
 <script>
 // Το sw.js δεν κάνει caching, οπότε οι ενημερώσεις παραμένουν άμεσες.
 if('serviceWorker' in navigator){

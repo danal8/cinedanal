@@ -72,7 +72,14 @@ async function loadRankedImdbPage(search){
     const append = state.lastResults.length > 0;
     state.lastResults.push(...page);
     if(page.length){
+      const buttonBounds = els.loadMoreBtn.getBoundingClientRect();
+      const atPageEnd = append && buttonBounds.bottom > 0 && buttonBounds.top < window.innerHeight;
       renderResultsSkeleton(page, append);
+      if(atPageEnd){
+        const firstNewCard = els.results.querySelector(`[data-result-id="${page[0].id}"]`);
+        firstNewCard.focus({preventScroll:true});
+        firstNewCard.scrollIntoView({block:'start', behavior:'instant'});
+      }
       enrichTitleMetadata(page);
       fetchRatingsBatch(page).then(ratings => {
         if(state.ratingSearch !== search) return;
