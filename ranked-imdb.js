@@ -18,6 +18,7 @@ async function makeImdbReader(search){
   const to = Number(els.dateTo.value) || Infinity;
   const oneYear = from === to;
   const allYears = !from && to === Infinity;
+  const established = to < new Date().getFullYear() - 1 || allYears;
   const [years, cachedCards] = await Promise.all([
     readRankedCatalog('years'),
     readRankedCatalog('front-cards').catch(() => ({})),
@@ -27,7 +28,7 @@ async function makeImdbReader(search){
   const query = els.query.value.trim().toLocaleLowerCase();
   const browsing = !query;
   const fits = ([score, votes, id, title, original, year]) =>
-    votes >= 300 && (!browsing || supportedRating(score / 10, votes, allYears ? 500 : 100) >= score / 10 - 0.9) && score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
+    votes >= 300 && (!browsing || supportedRating(score / 10, votes, established ? 500 : 100) >= score / 10 - 0.9) && score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
     (!query || title.toLocaleLowerCase().includes(query) || original.toLocaleLowerCase().includes(query));
   let rows = [];
   if(allYears) rows = (await readRankedCatalog(media + '-leaders')).filter(fits);
@@ -35,7 +36,7 @@ async function makeImdbReader(search){
     rows = (await readRankedCatalog(media + '-' + from)).filter(fits);
 
   }
-  return {rows, files:catalog, fits, browsing, allYears, from, to, cachedCards, offset:0, pending:[], seen:new Set()};
+  return {rows, files:catalog, fits, browsing, established, from, to, cachedCards, offset:0, pending:[], seen:new Set()};
 }
 
 async function imdbCard(row, search){
@@ -54,8 +55,8 @@ async function imdbCard(row, search){
     const imdb = row[0] / 10;
     const votes = Number(item.vote_count);
     const tmdb = Number(item.vote_average);
-    if(!(votes >= (search.reader.allYears ? 20 : 5) && tmdb > 0 && tmdb <= 10)) return null;
-    const combined = (supportedRating(imdb, row[1], search.reader.allYears ? 500 : 100) + supportedRating(tmdb, votes, search.reader.allYears ? 50 : 10)) / 2;
+    if(!(votes >= (search.reader.established ? 20 : 5) && tmdb > 0 && tmdb <= 10)) return null;
+    const combined = (supportedRating(imdb, row[1], search.reader.established ? 500 : 100) + supportedRating(tmdb, votes, search.reader.established ? 50 : 10)) / 2;
     if(combined < imdb - 0.9) return null;
   }
   if(await isIndianFilm(item, search.mediaType)) return null;
