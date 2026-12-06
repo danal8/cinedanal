@@ -6,31 +6,36 @@ async function readRankedCatalog(file){
   return response.json();
 }
 
+// A small sample is pulled toward 6.5. Both services must support an
+// exceptional displayed score before it can lead a browsing chart.
+function supportedRating(score, votes, priorVotes){
+  return 6.5 + (score - 6.5) * votes / (votes + priorVotes);
+}
+
 async function makeImdbReader(search){
   const media = search.mediaType;
   const from = Number(els.dateFrom.value) || 0;
   const to = Number(els.dateTo.value) || Infinity;
   const oneYear = from === to;
+  const allYears = !from && to === Infinity;
   const [years, cachedCards] = await Promise.all([
     readRankedCatalog('years'),
     readRankedCatalog('front-cards').catch(() => ({})),
   ]);
-  const catalog = oneYear ? [] : years[media + 'Scores'].filter(n => n >= search.minimum * 10)
+  const catalog = oneYear ? [] : years[media + 'Scores'].filter(n => n >= search.minimum * 10 && (!allYears || n < 85))
     .sort((a,b) => b-a).map(n => media + '-score-' + n);
   const query = els.query.value.trim().toLocaleLowerCase();
+  const browsing = !query;
   const fits = ([score, votes, id, title, original, year]) =>
-    votes >= 300 && score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
+    votes >= 300 && (!browsing || supportedRating(score / 10, votes, allYears ? 500 : 100) >= score / 10 - 0.9) && score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
     (!query || title.toLocaleLowerCase().includes(query) || original.toLocaleLowerCase().includes(query));
-  if(!from && to === Infinity && !query){
-    const rows = (await readRankedCatalog(media + '-all-time')).filter(fits);
-    return {rows, files:[], fits, cachedCards, offset:0, pending:[], seen:new Set(), allTime:true};
-  }
   let rows = [];
+  if(allYears) rows = (await readRankedCatalog(media + '-leaders')).filter(fits);
   if(oneYear && years[media].includes(String(from))){
     rows = (await readRankedCatalog(media + '-' + from)).filter(fits);
 
   }
-  return {rows, files:catalog, fits, cachedCards, offset:0, pending:[], seen:new Set()};
+  return {rows, files:catalog, fits, browsing, allYears, from, to, cachedCards, offset:0, pending:[], seen:new Set()};
 }
 
 async function imdbCard(row, search){
@@ -41,7 +46,18 @@ async function imdbCard(row, search){
     item = data[search.mediaType + '_results']?.[0];
   }
   if(!item || !filterLanguages([item]).length) return null;
-  if(search.reader.allTime && !/^\d{4}-\d{2}-\d{2}$/.test(item.release_date || item.first_air_date || '')) return null;
+  const date = item.release_date || item.first_air_date || '';
+  const year = Number(date.slice(0,4));
+  if(search.reader.browsing && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  if(year && (year < search.reader.from || year > search.reader.to)) return null;
+  if(search.reader.browsing){
+    const imdb = row[0] / 10;
+    const votes = Number(item.vote_count);
+    const tmdb = Number(item.vote_average);
+    if(!(votes >= (search.reader.allYears ? 20 : 5) && tmdb > 0 && tmdb <= 10)) return null;
+    const combined = (supportedRating(imdb, row[1], search.reader.allYears ? 500 : 100) + supportedRating(tmdb, votes, search.reader.allYears ? 50 : 10)) / 2;
+    if(combined < imdb - 0.9) return null;
+  }
   if(await isIndianFilm(item, search.mediaType)) return null;
   if(![...state.selectedGenres].every(id => item.genre_ids?.includes(Number(id)))) return null;
   if(search.mediaType === 'movie' && els.ageLimit.value){
