@@ -19,7 +19,7 @@ async function makeImdbReader(search){
     .sort((a,b) => b-a).map(n => media + '-score-' + n);
   const query = els.query.value.trim().toLocaleLowerCase();
   const fits = ([score, votes, id, title, original, year]) =>
-    votes >= 2500 && score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
+    votes >= 300 && score >= search.minimum * 10 && (oneYear || (year >= from && year <= to)) &&
     (!query || title.toLocaleLowerCase().includes(query) || original.toLocaleLowerCase().includes(query));
   let rows = [];
   if(oneYear && years[media].includes(String(from))){
