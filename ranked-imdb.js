@@ -42,7 +42,7 @@ async function imdbCard(row, search){
     const certification = await getMovieCertification(item.id);
     if(!(AGE_ORDER[certification] <= AGE_ORDER[els.ageLimit.value])) return null;
   }
-  return {...item, _imdbRating:row[0]/10, _imdbId:imdbId, _mediaTypeOverride:search.mediaType};
+  return {...item, _imdbRating:row[0]/10, _imdbVotes:row[1], _imdbId:imdbId, _mediaTypeOverride:search.mediaType};
 }
 
 async function loadRankedImdbPage(search){

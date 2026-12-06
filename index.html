@@ -612,6 +612,7 @@
     #personOverlay .person-filmo-title-text{font-size:17px;line-height:1.4;white-space:normal;}
     #personOverlay .person-filmo-meta{font-size:14px;line-height:1.5;}
   }
+  #results { overflow-anchor: none; }
 </style>
 </head>
 <body>
@@ -750,7 +751,7 @@
 
 <footer>CineDanal — δεδομένα από TMDb, OMDb και JustWatch. Αυτό το προϊόν χρησιμοποιεί το TMDb API, αλλά δεν υποστηρίζεται ούτε πιστοποιείται από το TMDb. Προσωπικό, μη εμπορικό εργαλείο.</footer>
 
-<script src="ranked-imdb.js"></script>
+<script src="ranked-imdb.js?v=weighted-v2"></script>
 <script>
 // Το sw.js δεν κάνει caching, οπότε οι ενημερώσεις παραμένουν άμεσες.
 if('serviceWorker' in navigator){
@@ -1207,7 +1208,7 @@ function renderResultsSkeleton(items, append=false){
           </div>
           ${upcomingStatus}
           ${releaseStatus}
-          <div class="rating-line imdb-line" data-imdb-line="${item.id}"><span class="star">★</span> ${imdbText}</div>
+          <div class="rating-line imdb-line" data-imdb-line="${item.id}"><span class="star">★</span> ${imdbText}${imdbVoteCount(item)}</div>
           <div class="rating-line meta-line" data-meta-slot="${item.id}">${metaText}</div>
           <div class="rating-line tmdb-line">TMDb ${item.vote_average ? item.vote_average.toFixed(1) : '—'}${voteCount ? ` · ${voteCount}` : ''}</div>
         </div>
@@ -1294,6 +1295,10 @@ async function enrichWithImdb(items){
   }
 }
 
+function imdbVoteCount(item){
+  return item._imdbVotes ? ' · ' + item._imdbVotes.toLocaleString('el-GR') + ' ψήφοι' : '';
+}
+
 function applyImdbResult(item, imdbRating, metascore){
   const slot = document.querySelector(`[data-imdb-slot="${item.id}"]`);
   const line = document.querySelector(`[data-imdb-line="${item.id}"]`);
@@ -1304,7 +1309,7 @@ function applyImdbResult(item, imdbRating, metascore){
     if(imdbRating){ slot.classList.remove('pending'); slot.classList.add('imdb'); }
   }
   if(line){
-    line.innerHTML = `<span class="star">★</span> ${text}`;
+    line.innerHTML = `<span class="star">★</span> ${text}${imdbVoteCount(item)}`;
   }
   if(metaSlot){
     metaSlot.textContent = metascore ? `Metascore ${metascore}` : '';
@@ -1828,12 +1833,6 @@ async function fetchRatingBatch(search){
 
 function sortLoadedRatingCards(key){
   const cards = new Map(Array.from(els.results.children, card => [card.dataset.resultId, card]));
-  const anchor = Array.from(cards.values()).find(card => {
-    const rect = card.getBoundingClientRect();
-    return rect.bottom > 0 && rect.top < window.innerHeight;
-  });
-  const anchorTop = anchor?.getBoundingClientRect().top;
-
   state.lastResults.sort((a, b) => b[key] - a[key]);
   state.lastResults.forEach((item, index) => {
     const card = cards.get(String(item.id));
@@ -1843,9 +1842,6 @@ function sortLoadedRatingCards(key){
     card.querySelector('.card-rank').textContent = `${index + 1}.`;
   });
 
-  if(anchor && anchorTop !== undefined){
-    window.scrollBy({top: anchor.getBoundingClientRect().top - anchorTop, behavior: 'instant'});
-  }
 }
 
 const RATING_RESULTS_PER_LOAD = 15;
