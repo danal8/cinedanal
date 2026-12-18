@@ -762,8 +762,28 @@ const CINEDANAL_API_URL = 'https://odtbtugzilxsfqxlpofq.supabase.co/functions/v1
 
 const OFFICIAL_IMDB_RATINGS_URL = './data/imdb-ratings.json';
 let officialImdbRatingsPromise = null;
+let officialReadAt = 0;
+const imdbYears = new Map();
+async function yearRating(item, type, id){
+  const year = String(item.first_air_date || item.release_date || item.date || '').slice(0,4);
+  if(!/^tt\d+$/.test(id) || !/^\d{4}$/.test(year) || !['movie','tv'].includes(type)) return null;
+  const key = type + '-' + year;
+  let entry = imdbYears.get(key);
+  if(!entry || Date.now()-entry.at > 3600000){
+    const promise = fetch('./data/imdb-catalog/' + key + '.json', {cache:'no-cache'})
+      .then(r=>r.ok ? r.json() : [])
+      .then(rows=>new Map(rows.map(([score,votes,code])=>[code,score/10])))
+      .catch(()=>new Map());
+    entry = {at:Date.now(),promise};
+    if(imdbYears.size >= 24) imdbYears.delete(imdbYears.keys().next().value);
+    imdbYears.set(key,entry);
+  }
+  const score = (await entry.promise).get(id);
+  return score >= 1 && score <= 10 ? score : null;
+}
 function loadOfficialImdbRatings(){
-  if(!officialImdbRatingsPromise){
+  if(!officialImdbRatingsPromise || Date.now()-officialReadAt >= 900000){
+    officialReadAt = Date.now();
     officialImdbRatingsPromise = fetch(OFFICIAL_IMDB_RATINGS_URL, { cache: 'no-cache' })
       .then(response => response.ok ? response.json() : { ratings: {} })
       .then(data => data && data.ratings ? data.ratings : {})
@@ -773,8 +793,8 @@ function loadOfficialImdbRatings(){
 }
 
 // --- IMDb rating cache: local για ταχύτητα + κοινή Supabase cache στο Edge Function ---
-const IMDB_CACHE_KEY = 'cinedanal_imdb_cache_v5';
-const IMDB_CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const IMDB_CACHE_KEY = 'cinedanal_imdb_cache_v6';
+const IMDB_CACHE_TTL_MS = 1 * 24 * 60 * 60 * 1000;
 const IMDB_CACHE_MISS_TTL_MS = 15 * 60 * 1000; // ξαναδοκιμάζει γρήγορα τίτλους χωρίς διαθέσιμο rating
 let imdbCache = null;
 function loadImdbCache(){
@@ -1173,7 +1193,7 @@ function renderResultsSkeleton(items, append=false){
     const poster = posterUrl(item.poster_path);
 
     const hasPreloadedRatings = item._imdbRating !== undefined;
-    const imdbText = hasPreloadedRatings ? (item._imdbRating ? `IMDb ${item._imdbRating}` : 'IMDb —') : 'IMDb …';
+    const imdbText = hasPreloadedRatings ? (item._imdbRating ? `IMDb ${item._imdbRating}` : 'IMDb σε αναμονή') : 'IMDb …';
     const metaText = hasPreloadedRatings && item._metascore ? `Metascore ${item._metascore}` : '';
     const itemMediaType = item._mediaTypeOverride || state.mediaType;
     const bkKey = wlKey(item.id, itemMediaType);
@@ -1236,32 +1256,53 @@ async function fetchRatingsBatch(items){
   }));
   const all = [];
   for(let i=0; i<payload.length; i+=60){
-    const data = await cinedanalApi({ action: 'ratings', items: payload.slice(i, i+60) });
+    const chunk = payload.slice(i,i+60);
+    const data = await cinedanalApi({ action: 'ratings', items: chunk }).catch(error=>{
+      if(!chunk.every(item=>item.imdbId)) throw error;
+      return {results:chunk.map(item=>({...item,transientError:true}))};
+    });
     all.push(...(data.results || []));
   }
   const officialRatings = await loadOfficialImdbRatings();
-  return all.map(result => {
-    const fallback = result && result.imdbId ? officialRatings[result.imdbId] : null;
-    if(result && result.imdbRating == null && fallback && fallback.r != null){
-      return { ...result, imdbRating: Number(fallback.r), officialDataset: true };
-    }
-    return result;
-  });
+  return Promise.all(all.map(async (result,i) => {
+    if(!result) return result;
+    const imdbId = result.imdbId || payload[i].imdbId;
+    const score = officialRatings[imdbId]?.r || result.imdbRating ||
+      await yearRating(items[i],payload[i].mediaType,imdbId);
+    return {...result,imdbId,imdbRating:score || null};
+  }));
 }
 
-async function fetchRatings(tmdbId, mediaTypeOverride, imdbId){
+async function fetchRatings(tmdbId, mediaTypeOverride, imdbId, date){
   try{
     const [result] = await fetchRatingsBatch([{
       id: Number(tmdbId),
       _mediaTypeOverride: mediaTypeOverride || state.mediaType,
-      _imdbId: imdbId || null,
+      _imdbId: imdbId || null, date,
     }]);
+    const previous = getCachedRating(mediaTypeOverride || state.mediaType,tmdbId);
+    if(!result?.imdbRating && previous?.imdbRating) return previous;
+    if(result?.imdbRating){
+      setCachedRating(mediaTypeOverride || state.mediaType,tmdbId,result.imdbRating,result.metascore);
+      if(mediaTypeOverride === state.mediaType) applyImdbResult({id:tmdbId},result.imdbRating,result.metascore);
+    }
     return result || { imdbRating: null, metascore: null };
   }catch(e){
     return { imdbRating: null, metascore: null };
   }
 }
 
+let retryAt = 0;
+function retryMissingRatings(){
+  if(document.hidden || Date.now()<retryAt || els.goBtn.disabled || state.ratingSearch) return;
+  retryAt = Date.now() + 55000;
+  const missing = (state.lastResults || []).filter(item =>
+    document.querySelector('[data-imdb-slot="' + item.id + '"].pending'));
+  if(missing.length) enrichWithImdb(missing.filter(item =>
+    getCachedRating(item._mediaTypeOverride || state.mediaType,item.id) === undefined));
+}
+setInterval(retryMissingRatings, 60000);
+document.addEventListener('visibilitychange', retryMissingRatings);
 async function enrichWithImdb(items){
   const missing = [];
   for(const item of items){
@@ -1271,7 +1312,7 @@ async function enrichWithImdb(items){
     if(cached !== undefined){
       applyImdbResult(item, cached.imdbRating, cached.metascore);
     } else {
-      missing.push(item);
+      missing.push({...item,_mediaTypeOverride:itemMediaType});
     }
   }
   if(!missing.length) return;
@@ -1294,7 +1335,7 @@ function applyImdbResult(item, imdbRating, metascore){
   const slot = document.querySelector(`[data-imdb-slot="${item.id}"]`);
   const line = document.querySelector(`[data-imdb-line="${item.id}"]`);
   const metaSlot = document.querySelector(`[data-meta-slot="${item.id}"]`);
-  const text = imdbRating ? `IMDb ${imdbRating}` : 'IMDb —';
+  const text = imdbRating ? `IMDb ${imdbRating}` : 'IMDb σε αναμονή';
   if(slot){
     slot.textContent = text;
     if(imdbRating){ slot.classList.remove('pending'); slot.classList.add('imdb'); }
@@ -1558,8 +1599,9 @@ async function openModal(tmdbId, englishTitle, options = {}){
       loadSeason(seasonSelect.value);
     }
 
+    if(!imdbId) document.getElementById("modalImdbBadge").textContent = "IMDb σε αναμονή";
     if(imdbId){
-      fetchRatings(tmdbId, mediaType, imdbId).then(({ imdbRating, metascore }) => {
+      fetchRatings(tmdbId, mediaType, imdbId, details.first_air_date || details.release_date).then(({ imdbRating, metascore }) => {
         if(requestId !== modalRequestId) return;
         const badge = document.getElementById('modalImdbBadge');
         const metaBadge = document.getElementById('modalMetaBadge');
@@ -1569,7 +1611,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
             badge.classList.remove('pending');
             badge.classList.add('imdb');
           } else {
-            badge.textContent = 'IMDb —';
+            badge.textContent = 'IMDb σε αναμονή';
           }
         }
         if(metaBadge && metascore){
