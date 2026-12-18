@@ -1,6 +1,11 @@
 name: Refresh official IMDb ratings
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/refresh-imdb-ratings.yml'
+      - 'scripts/update-imdb-ratings.mjs'
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -29,5 +34,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/imdb-ratings.json
           git commit -m "Refresh official IMDb ratings"
-          git push
+          for attempt in 1 2 3; do
+            git pull --rebase origin main
+            if git push origin HEAD:main; then exit 0; fi
+            sleep 3
+          done
+          exit 1
 
