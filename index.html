@@ -1677,7 +1677,7 @@ async function fetchRawPage(page, { sortBy, forRatings = false } = {}){
   const q = els.query.value.trim();
   const selectedSort = sortBy || els.sortBy.value;
   const hasYear = Boolean(els.dateFrom.value || els.dateTo.value);
-  const sortMode = selectedSort === 'trending' && hasYear ? 'vote_count.desc' : selectedSort;
+  const sortMode = selectedSort;
   const isTrending = sortMode === 'trending';
   const isNewReleases = sortMode === 'primary_release_date.desc';
   // Οι σειρές με νέα επεισόδια δεν ταξινομούνται σωστά από το discover API
@@ -1689,7 +1689,7 @@ async function fetchRawPage(page, { sortBy, forRatings = false } = {}){
   if(q){
     data = await tmdbFetch(`/search/${state.mediaType}`, { query: q, page, language: 'en-US' });
   } else if(isTrending){
-    data = await tmdbFetch(`/trending/${state.mediaType}/week`, { page, language: 'en-US' });
+    data = await tmdbFetch(`/trending/${state.mediaType}/day`, { page, language: 'en-US' });
   } else if(useOnTheAir){
     data = await tmdbFetch('/tv/on_the_air', { page, language: 'en-US' });
   } else {
@@ -1729,7 +1729,7 @@ async function fetchRawPage(page, { sortBy, forRatings = false } = {}){
     const yTo = els.dateTo.value ? parseInt(els.dateTo.value) : null;
     if(yFrom || yTo){
       results = results.filter(r => {
-        const d = r.release_date || r.first_air_date || '';
+        const d = state.mediaType === 'tv' ? r.first_air_date : r.release_date;
         if(!d) return false;
         const y = parseInt(d.slice(0,4));
         if(yFrom && y < yFrom) return false;
@@ -1930,8 +1930,61 @@ async function loadRatingResults(search){
   }
 }
 
+let trendFeed = null;
+async function loadTrending(feed){
+  const current = () => feed === trendFeed && !state.viewingWatchlist &&
+    feed.filters === ratingSearchFilters();
+  if(!current()) return;
+  // Bound requests for narrow filters. Keep overflow for the next click.
+  for(let i=0; i<6 && feed.queue.length<20 && feed.next<=feed.total; i++){
+    state.mediaType = feed.type;
+    let page;
+    try { page = await fetchRawPage(feed.next); }
+    catch(error){
+      if(!current()) return;
+      if(!feed.queue.length) throw error;
+      break;
+    }
+    if(!current()) return;
+    feed.total = Math.min(500, page.totalPages);
+    feed.next++;
+    for(const item of page.results){
+      if(feed.ids.has(item.id)) continue;
+      feed.ids.add(item.id);
+      feed.queue.push(item);
+    }
+  }
+  const items = feed.queue.splice(0,20);
+  const more = feed.queue.length > 0 || feed.next <= feed.total;
+  if(items.length){
+    const append = state.lastResults.length > 0;
+    state.lastResults.push(...items);
+    renderResultsSkeleton(items, append);
+    enrichWithImdb(items);
+    enrichTitleMetadata(items);
+  } else if(!state.lastResults.length){
+    setState('empty', more ? 'Δεν βρέθηκαν τίτλοι μέχρι εδώ. Δοκίμασε φόρτωση περισσότερων.' :
+      'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
+  }
+  els.resultCount.textContent = state.lastResults.length + ' αποτελέσματα' +
+    (!items.length && more ? ' · Συνέχισε τη φόρτωση' : '');
+  els.loadMoreRow.style.display = more ? 'flex' : 'none';
+  feed.loadedAt ||= Date.now();
+}
+
+function refreshTrending(){
+  if(document.hidden || !trendFeed?.loadedAt || Date.now()-trendFeed.loadedAt < 7200000 ||
+    state.viewingWatchlist || els.goBtn.disabled || els.loadMoreBtn.disabled ||
+    trendFeed.filters !== ratingSearchFilters() ||
+    [els.modalOverlay,els.personOverlay,els.authOverlay].some(el=>!el.classList.contains('hidden'))) return;
+  runSearch();
+}
+document.addEventListener('visibilitychange', refreshTrending);
+window.addEventListener('pageshow', refreshTrending);
+
 async function runSearch(){
   if(!els.minRating.reportValidity()) return;
+  trendFeed = null;
   els.query.blur(); // κλείνει το πληκτρολόγιο κινητού, αλλιώς μπλοκάρει το scroll
   window.scrollTo(0, 0); // άμεσο (όχι smooth) ώστε να μη διακόπτεται από κάτι ενδιάμεσο
   // Σημαντικό: επαναφέρουμε πάντα το mediaType σε ό,τι δείχνει το dropdown "Τύπος".
@@ -1995,6 +2048,13 @@ async function runSearch(){
       await loadRatingResults(search);
       return;
     }
+    if(sortMode === 'trending' && !els.query.value.trim()){
+      state.lastResults = [];
+      trendFeed = { type:state.mediaType, filters:ratingSearchFilters(), next:1, total:1,
+        queue:[], ids:new Set() };
+      await loadTrending(trendFeed);
+      return;
+    }
     let results, totalPages;
     if(isTvNewReleaseMode()){
       const batch = await fetchTvNewReleaseBatch(state.sourcePage);
@@ -2051,6 +2111,11 @@ async function loadMore(){
       } else {
         await loadRatingResults(state.ratingSearch);
       }
+      return;
+    }
+    if(trendFeed){
+      if(trendFeed.filters !== ratingSearchFilters()) await runSearch();
+      else await loadTrending(trendFeed);
       return;
     }
     const nextPage = state.currentPage + 1;
@@ -2184,26 +2249,7 @@ els.goBtn.addEventListener('click', runSearch);
 els.sortBy.addEventListener('change', runSearch);
 els.loadMoreBtn.addEventListener('click', loadMore);
 
-async function autoLoadTrendingPreview(){
-  // Show trending titles immediately, then fill ratings using the existing cache/fallback.
-  try{
-    const { results, totalPages } = await fetchRawPage(1);
-    if(!results.length || state.ratingSearch) return;
-    state.currentPage = 1;
-    state.totalPages = totalPages;
-    state.lastResults = results;
-    state.seenResultIds = new Set(results.map(r => r.id));
-    els.results.innerHTML = '';
-    els.resultCount.textContent = `${results.length} αποτελέσματα`;
-    renderResultsSkeleton(results);
-    els.loadMoreRow.style.display = state.currentPage < state.totalPages ? 'flex' : 'none';
-    els.previewNotice.classList.add('hidden');
-    enrichWithImdb(results);
-    enrichTitleMetadata(results);
-  }catch(e){
-    // αν αποτύχει, απλά μένει η αρχική κενή κατάσταση — καμία ζημιά
-  }
-}
+function autoLoadTrendingPreview(){ return runSearch(); }
 
 // ============================================================
 // Προφίλ & Watchlist
@@ -2358,6 +2404,7 @@ function updateWatchlistBtn(){
 }
 
 function renderWatchlistView(){
+  trendFeed = null;
   state.viewingWatchlist = true;
   state.ratingSearch = null;
   updateWatchlistBtn();
