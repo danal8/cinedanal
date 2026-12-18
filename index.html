@@ -653,7 +653,8 @@
     <div class="field sort-field">
       <label for="sortBy">Ταξινόμηση</label>
       <select id="sortBy">
-        <option value="trending" selected>Trending τώρα</option>
+        <option value="picks" selected>🔥 Αξίζει να δεις</option>
+        <option value="trending">Trending τώρα</option>
         <option value="imdb_rating">Βαθμολογία IMDb</option>
         <option value="metascore">Metascore</option>
         <option value="primary_release_date.desc">Νέες κυκλοφορίες</option>
@@ -1198,7 +1199,9 @@ function renderResultsSkeleton(items, append=false){
     const itemMediaType = item._mediaTypeOverride || state.mediaType;
     const bkKey = wlKey(item.id, itemMediaType);
     const isSaved = state.watchlistIds.has(bkKey);
-    const releaseStatus = isTvNewReleaseMode() ? `<div class="release-status" data-release-status="${item.id}"></div>` : '';
+    const releaseStatus = item.eventDate ?
+      `<div class="release-status">${item.season ? 'Σεζόν '+Number(item.season) : 'Πρεμιέρα'} · ${formatReleaseDate(item.eventDate)}</div>`
+      : isTvNewReleaseMode() ? `<div class="release-status" data-release-status="${item.id}"></div>` : '';
     const cachedRuntime = getCachedRuntime(itemMediaType, item.id);
     const runtimeText = cachedRuntime === undefined ? '⏱ …' : formatTitleRuntime(cachedRuntime, itemMediaType);
 
@@ -1972,6 +1975,44 @@ async function loadRatingResults(search){
   }
 }
 
+let picksCache;
+async function readPicks(feed){
+  if(!picksCache || Date.now()-picksCache.at >= 1800000){
+    const res=await fetch('./data/picks.json',{cache:'no-cache'});
+    if(!res.ok) throw Error('Picks '+res.status);
+    const data=await res.json();
+    if(!Array.isArray(data[feed.type])) throw Error('Missing picks');
+    picksCache={data,at:Date.now()};
+  }
+  const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Athens'}).format(new Date());
+  const cutoff=new Date(Date.parse(today)-89*86400000).toISOString().slice(0,10);
+  const minimum=minimumImdbRating();
+  const from=Number(els.dateFrom.value), to=Number(els.dateTo.value);
+  const ratings=await loadOfficialImdbRatings();
+  const rows=picksCache.data[feed.type].map(item=>({
+    ...item, _mediaTypeOverride:feed.type,
+    _imdbRating:ratings[item._imdbId]?.r || item._imdbRating
+  })).filter(item=>{
+    const year=Number((item.first_air_date || item.release_date || '').slice(0,4));
+    return item.eventDate>=cutoff && item.eventDate<=today &&
+      (!from || year>=from) && (!to || year<=to) &&
+      (!minimum || item._imdbRating>=minimum) &&
+      (!state.selectedGenres.size || item.genre_ids.some(g=>state.selectedGenres.has(String(g))));
+  });
+  return filterLanguages(rows);
+}
+async function picksPage(feed){
+  feed.rows ??= await readPicks(feed);
+  const offset=(feed.next-1)*20;
+  let results=await applyProductionFilter(feed.rows.slice(offset,offset+20),feed.type);
+  if(feed.type==='movie' && els.ageLimit.value){
+    const limit=AGE_ORDER[els.ageLimit.value];
+    const certs=await Promise.all(results.map(item=>getMovieCertification(item.id)));
+    results=results.filter((item,i)=>AGE_ORDER[certs[i]]<=limit);
+  }
+  return {results,totalPages:Math.ceil(feed.rows.length/20)};
+}
+
 let trendFeed = null;
 async function loadTrending(feed){
   const current = () => feed === trendFeed && !state.viewingWatchlist &&
@@ -1981,7 +2022,7 @@ async function loadTrending(feed){
   for(let i=0; i<6 && feed.queue.length<20 && feed.next<=feed.total; i++){
     state.mediaType = feed.type;
     let page;
-    try { page = await fetchRawPage(feed.next); }
+    try { page = feed.picks ? await picksPage(feed) : await fetchRawPage(feed.next,{sortBy:"trending"}); }
     catch(error){
       if(!current()) return;
       if(!feed.queue.length) throw error;
@@ -2008,7 +2049,7 @@ async function loadTrending(feed){
     setState('empty', more ? 'Δεν βρέθηκαν τίτλοι μέχρι εδώ. Δοκίμασε φόρτωση περισσότερων.' :
       'Δεν βρέθηκαν αποτελέσματα με αυτά τα φίλτρα.');
   }
-  els.resultCount.textContent = state.lastResults.length + ' αποτελέσματα' +
+  els.resultCount.textContent = state.lastResults.length + (feed.picks ? ' προτάσεις · 90 ημέρες' : feed.fallback ? ' · Προσωρινά Trending τώρα' : ' αποτελέσματα') +
     (!items.length && more ? ' · Συνέχισε τη φόρτωση' : '');
   els.loadMoreRow.style.display = more ? 'flex' : 'none';
   feed.loadedAt ||= Date.now();
@@ -2080,6 +2121,21 @@ async function runSearch(){
     const sortMode = els.sortBy.value;
     const key = sortMode === 'imdb_rating' ? '_imdbRating' : sortMode === 'metascore' ? '_metascore' : null;
     const minimum = minimumImdbRating();
+    if(sortMode === 'picks' && !els.query.value.trim()){
+      state.lastResults = [];
+      const feed = trendFeed = { picks:true, type:state.mediaType, filters:ratingSearchFilters(),
+        next:1,total:1,queue:[],ids:new Set() };
+      try{ await loadTrending(feed); }
+      catch(error){
+        if(feed!==trendFeed) return;
+        if(feed.rows) throw error;
+        feed.picks=false;
+        feed.fallback=true;
+        if(minimum) throw error;
+        await loadTrending(feed);
+      }
+      return;
+    }
     if(key || minimum > 0){
       const search = {
         mediaType: state.mediaType, sortMode, key, minimum, nextPage: 1,
@@ -2206,7 +2262,7 @@ async function clearFilters(){
   els.dateTo.value = '';
   els.minRating.value = '';
   state.ratingSearch = null;
-  els.sortBy.value = 'trending';
+  els.sortBy.value = 'picks';
   els.ageLimit.value = '';
   updateAgeLimitAvailability();
   els.showIndianKorean.checked = false;
