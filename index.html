@@ -1218,7 +1218,7 @@ function renderResultsSkeleton(items, append=false){
           <span class="badge tmdb" title="Βαθμολογία TMDb">★ ${item.vote_average ? item.vote_average.toFixed(1) : '—'}</span>
           <span class="badge ${hasPreloadedRatings && item._imdbRating ? 'imdb' : 'pending'}" data-imdb-slot="${item.id}">${imdbText}</span>
         </div>
-        <button class="bookmark-badge${isSaved ? ' saved' : ''}" data-bookmark-key="${bkKey}" title="Watchlist">${isSaved ? '✓' : '+'}</button>
+        <button class="bookmark-badge${isSaved ? ' saved' : ''}" data-bookmark-key="${bkKey}" aria-pressed="${isSaved}" title="${isSaved ? 'Στη Watchlist · Αφαίρεση' : 'Προσθήκη στη Watchlist'}">${isSaved ? '✓' : '+'}</button>
       </div>
       <div class="card-body">
         <div class="card-main">
@@ -1528,16 +1528,9 @@ async function openModal(tmdbId, englishTitle, options = {}){
 
     const modalBkKey = wlKey(tmdbId, mediaType);
     const modalBkBtn = document.getElementById('modalBookmarkBtn');
-    function updateModalBkBtn(){
-      const saved = state.watchlistIds.has(modalBkKey);
-      modalBkBtn.textContent = saved ? '🔖 Στη Watchlist' : '🏷️ Προσθήκη σε Watchlist';
-      modalBkBtn.setAttribute('data-bookmark-key', modalBkKey);
-    }
-    updateModalBkBtn();
-    modalBkBtn.onclick = async () => {
-      await toggleWatchlist({ id: tmdbId, mediaType, title, poster_path: posterPath || null, date, vote_average: details.vote_average || null });
-      updateModalBkBtn();
-    };
+    modalBkBtn.dataset.bookmarkKey = modalBkKey;
+    syncWatchlistBadges();
+    modalBkBtn.onclick = () => toggleWatchlist({ id: tmdbId, mediaType, title, poster_path: posterPath || null, date, vote_average: details.vote_average || null });
 
     els.modalContent.querySelectorAll('.rec-card').forEach(card => {
       card.addEventListener('click', () => {
@@ -2422,6 +2415,20 @@ async function handleCreateProfile(){
   }
 }
 
+function syncWatchlistBadges(){
+  document.querySelectorAll('[data-bookmark-key]').forEach(btn => {
+    const saved = state.watchlistIds.has(btn.dataset.bookmarkKey);
+    btn.setAttribute('aria-pressed', String(saved));
+    if(btn.id === 'modalBookmarkBtn'){
+      btn.textContent = saved ? '🔖 Στη Watchlist' : '🏷️ Προσθήκη σε Watchlist';
+    } else {
+      btn.classList.toggle('saved', saved);
+      btn.textContent = saved ? '✓' : '+';
+      btn.title = saved ? 'Στη Watchlist · Αφαίρεση' : 'Προσθήκη στη Watchlist';
+    }
+  });
+}
+
 function loginAs(name, row){
   state.profileName = name;
   localStorage.setItem(PROFILE_STORAGE_KEY, name);
@@ -2442,6 +2449,7 @@ function logout(){
 }
 
 function updateProfileBtn(){
+  syncWatchlistBadges();
   els.profileBtn.textContent = state.profileName ? `👤 ${state.profileName} ▾` : '👤 Σύνδεση';
 }
 
@@ -2459,7 +2467,7 @@ async function restoreProfileSession(){
   const savedName = localStorage.getItem(PROFILE_STORAGE_KEY);
   if(!savedName) return;
   const row = await supaWatchlistFetchProfile(savedName);
-  if(row){
+  if(row && !state.profileName && localStorage.getItem(PROFILE_STORAGE_KEY) === savedName){
     state.profileName = savedName;
     try{ state.watchlistItems = JSON.parse(row.items || '[]'); }catch(e){ state.watchlistItems = []; }
     state.watchlistIds = new Set(state.watchlistItems.map(it => wlKey(it.id, it.mediaType)));
@@ -2488,13 +2496,9 @@ async function toggleWatchlist(item){
       vote_average: item.vote_average || null,
     });
   }
-  await supaWatchlistSave(state.profileName, state.watchlistItems);
-  // ενημέρωση εικονιδίων στην τρέχουσα προβολή
-  document.querySelectorAll(`[data-bookmark-key="${key}"]`).forEach(btn => {
-    btn.classList.toggle('saved', state.watchlistIds.has(key));
-    btn.textContent = state.watchlistIds.has(key) ? '✓' : '+';
-  });
+  syncWatchlistBadges();
   if(state.viewingWatchlist) renderWatchlistView();
+  await supaWatchlistSave(state.profileName, state.watchlistItems);
 }
 
 function updateWatchlistBtn(){
