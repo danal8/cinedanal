@@ -1490,6 +1490,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
       </div>
       <div class="modal-body">
         <a href="${trailerUrl || youtubeSearchUrl}" target="_blank" rel="noopener" class="trailer-link" title="${trailerUrl ? 'Προβολή trailer στο YouTube' : 'Αναζήτηση trailer στο YouTube'}">▶ Trailer στο YouTube</a>
+        ${mediaType === 'movie' ? `<a href="stremio:///search?search=${encodeURIComponent(title)}" class="trailer-link" style="background:#6542be;color:white" title="Άνοιγμα στο Stremio">▶ Stremio</a>` : ''}
         ${hasNetflix ? `<a href="${netflixUrl}" target="_blank" rel="noopener" class="netflix-link">▶ Netflix</a>` : ''}
         <button class="trailer-link" style="background:var(--bg-raised);color:var(--text);border:1px solid var(--line);" id="modalBookmarkBtn"></button>
         <div class="modal-share-row">
