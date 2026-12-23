@@ -434,11 +434,8 @@
   .episode-date{display:block;margin-top:2px;font-family:'IBM Plex Mono';font-size:10.5px;color:var(--text-dim);white-space:nowrap;}
   .episode-runtime{display:block;margin-top:3px;font-family:'IBM Plex Mono';font-size:10.5px;color:var(--teal);white-space:nowrap;}
   .episode-rating{font-family:'IBM Plex Mono';color:var(--teal);flex:0 0 auto;}\n  .episode-rating.imdb{color:var(--gold);font-weight:600;}
-  .episode-stremio{
-    color:var(--teal);text-decoration:none;font-size:10.5px;font-weight:600;flex:0 0 auto;
-    opacity:.85;white-space:nowrap;
-  }
-  .episode-stremio:hover{opacity:1;color:var(--gold);}
+  .stremio-inline.episode-stremio{flex:none;}
+  .stremio-inline.movie-stremio{padding:7px 16px;font-size:13px;margin:0 8px 16px 0;}
   .trailer-link{
     display:inline-flex;align-items:center;gap:6px;background:var(--gold);color:#1a1200;
     padding:9px 18px;border-radius:7px;font-weight:600;font-size:13px;text-decoration:none;
@@ -603,7 +600,7 @@
     #modalOverlay .modal-body{padding:20px;}
     #modalOverlay .modal-overview{font-size:17px;line-height:1.75;}
     #modalOverlay .modal-recs-title{font-size:21px;margin-top:26px;}
-    #modalOverlay :is(.trailer-link,.netflix-link,.season-select){min-height:44px;font-size:16px;max-width:100%;}
+    #modalOverlay :is(.trailer-link,.movie-stremio,.netflix-link,.season-select){min-height:44px;font-size:16px;max-width:100%;}
     #modalOverlay .providers-label{font-size:14px;}
     #modalOverlay .provider-chip{font-size:14px;}
     #modalOverlay .episodes-list{max-height:none;overflow:visible;gap:6px;}
@@ -1501,7 +1498,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
       </div>
       <div class="modal-body">
         <a href="${trailerUrl || youtubeSearchUrl}" target="_blank" rel="noopener" class="trailer-link" title="${trailerUrl ? 'Προβολή trailer στο YouTube' : 'Αναζήτηση trailer στο YouTube'}">▶ Trailer στο YouTube</a>
-        ${mediaType === 'movie' ? `<a href="stremio:///search?search=${encodeURIComponent(title)}" class="trailer-link" style="background:#6542be;color:white" title="Άνοιγμα στο Stremio">▶ Stremio</a>` : ''}
+        ${mediaType === 'movie' ? `<a href="stremio:///search?search=${encodeURIComponent(title)}" class="stremio-inline movie-stremio" title="Άνοιγμα στο Stremio">Stremio</a>` : ''}
         ${hasNetflix ? `<a href="${netflixUrl}" target="_blank" rel="noopener" class="netflix-link">▶ Netflix</a>` : ''}
         <button class="trailer-link" style="background:var(--bg-raised);color:var(--text);border:1px solid var(--line);" id="modalBookmarkBtn"></button>
         <div class="modal-share-row">
@@ -1595,7 +1592,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
                   ${ep.air_date ? `<span class="episode-date">${fmtFullDate(ep.air_date)}</span>` : ''}
                   <span class="episode-runtime">⏱ ${positiveRuntime(ep.runtime) ? `${positiveRuntime(ep.runtime)} λεπτά` : (runtimeMinutes ? `≈${runtimeMinutes} λεπτά` : 'Διάρκεια —')}</span>
                 </span>
-                ${epStremioUrl ? `<a href="${epStremioUrl}" class="episode-stremio" title="Άνοιγμα στο Stremio">▶ Stremio</a>` : ''}
+                ${epStremioUrl ? `<a href="${epStremioUrl}" class="stremio-inline episode-stremio" title="Άνοιγμα στο Stremio">Stremio</a>` : ''}
                 <span class="episode-rating${hasImdbRating ? ' imdb' : ''}">★ ${displayedRating}</span>
               </div>
             `;
