@@ -370,9 +370,14 @@
   }
   .person-header-name{font-family:'Fraunces';font-weight:700;font-size:25px;margin-bottom:6px;}
   .person-header-dept{font-size:12.5px;color:var(--teal);margin-bottom:4px;}
-  .person-header-bio{font-size:12.5px;color:var(--text-dim);margin-top:8px;line-height:1.5;max-height:80px;overflow-y:auto;}
+  #personContent{overflow-wrap:anywhere;padding-bottom:24px;}
+  .person-header-bio{font-size:15px;color:var(--text-dim);margin:18px 24px;line-height:1.65;white-space:pre-line;}
+  .person-action{color:var(--teal);background:transparent;border:1px solid var(--line);border-radius:8px;padding:10px 14px;cursor:pointer;font:inherit;margin-top:8px;}
+  .person-expand,.person-more,.person-progress{margin:8px 24px;}
+  .person-action[hidden]{display:none;}
+  .person-header-bio{scroll-margin-top:calc(64px + env(safe-area-inset-top));}
   .person-filmo-title{font-family:'Fraunces';font-weight:600;font-size:15px;margin:20px 26px 10px;}
-  .person-filmo-list{display:flex;flex-direction:column;gap:6px;padding:0 26px 26px;max-height:60vh;overflow-y:auto;}
+  .person-filmo-list{display:flex;flex-direction:column;gap:6px;padding:0 26px 26px;}
   .person-filmo-item{
     display:flex;align-items:center;gap:12px;padding:8px 10px;border-radius:8px;cursor:pointer;
     transition:background .15s;
@@ -2557,6 +2562,7 @@ function openPersonModal(){
   }
 }
 function closePersonModal(fromPopState){
+  ++personVersion;
   els.personOverlay.classList.add('hidden');
   if(!fromPopState && history.state && history.state.cinedanalPersonModal){
     history.back();
@@ -2568,7 +2574,7 @@ window.addEventListener('popstate', (e) => {
     closePersonModal(true);
   }
 });
-els.personClose.addEventListener('click', closePersonModal);
+els.personClose.addEventListener('click', () => closePersonModal());
 els.personOverlay.addEventListener('click', (e) => { if(e.target === els.personOverlay) closePersonModal(); });
 
 function personPhotoUrl(path){
@@ -2600,15 +2606,80 @@ function renderPeopleResults(people){
   });
 }
 
-async function openPersonModal_load(personId, fallbackName){
-  els.personContent.innerHTML = '<div class="modal-loading">Φόρτωση...</div>';
-  openPersonModal();
-  try{
-    const data = await tmdbFetch(`/person/${personId}`, { append_to_response: 'combined_credits', language: 'en-US' });
-    const photo = personPhotoUrl(data.profile_path);
-    const deptLabel = data.known_for_department === 'Directing' ? 'Σκηνοθέτης/τρια' : data.known_for_department === 'Acting' ? 'Ηθοποιός' : (data.known_for_department || '');
-    const bio = data.biography ? data.biography.slice(0, 400) + (data.biography.length > 400 ? '…' : '') : '';
+let personVersion = 0;
+const personCache = new Map();
+function personDetails(id){
+  const key = String(id);
+  const old = personCache.get(key);
+  if(old && old.until > Date.now()) return old.promise;
+  if(personCache.size >= 24) personCache.delete(personCache.keys().next().value);
+  const promise = tmdbFetch('/person/' + key, {append_to_response:'combined_credits', language:'en-US'})
+    .then(data => {
+      if(!data.name || !data.combined_credits) throw Error('Incomplete profile');
+      return data;
+    }).catch(error => {
+      if(personCache.get(key)?.promise === promise) personCache.delete(key);
+      throw error;
+    });
+  personCache.set(key, {promise, until:Date.now()+600000});
+  return promise;
+}
 
+async function openPersonModal_load(personId, fallbackName){
+  const version = ++personVersion;
+  const content = els.personContent;
+  content.innerHTML = '<div class="modal-loading"></div>';
+  content.firstChild.textContent = (fallbackName || '') + ' · Φόρτωση…';
+  openPersonModal();
+  content.parentElement.scrollTop = 0;
+  try{
+    const data = await personDetails(personId);
+    if(version !== personVersion) return;
+    const photo = personPhotoUrl(data.profile_path);
+    const dept = {Acting:'Ηθοποιός',Directing:'Σκηνοθέτης/τρια'}[data.known_for_department] || data.known_for_department;
+    const date = value => value && value.split('-').reverse().join('/');
+    const facts = [dept, data.birthday && 'Γέννηση ' + date(data.birthday), data.place_of_birth,
+      data.deathday && 'Θάνατος ' + date(data.deathday)].filter(Boolean);
+    content.innerHTML = `
+      <div class="person-header">
+        <div class="person-header-photo-placeholder">👤</div>
+        <div style="min-width:0">
+          <div class="person-header-name"></div>
+          <div class="person-header-dept"></div>
+        </div>
+      </div>
+      <div class="person-header-bio" id="personBiography"></div>
+      <button type="button" class="person-action person-expand" aria-controls="personBiography" aria-expanded="false" hidden>Περισσότερα</button>
+      <div class="person-filmo-title">Φιλμογραφία</div>
+      <div class="person-filmo-list"></div>
+      <div class="person-progress" role="status"></div>
+      <button type="button" class="person-action person-more" hidden></button>`;
+    if(photo){
+      const img = new Image();
+      img.className = 'person-header-photo';
+      img.alt = data.name;
+      img.src = photo;
+      content.querySelector('.person-header-photo-placeholder').replaceWith(img);
+    }
+    content.querySelector('.person-header-name').textContent = data.name || fallbackName;
+    content.querySelector('.person-header-dept').textContent = facts.join(' · ');
+    const bio = (data.biography || '').trim();
+    const paragraph = content.querySelector('.person-header-bio');
+    const toggle = content.querySelector('.person-expand');
+    const preview = bio.length > 400 ? bio.slice(0,400).replace(/\s+\S*$/, '').trimEnd() + '…' : bio;
+    paragraph.textContent = preview;
+    paragraph.hidden = !bio;
+    toggle.hidden = bio.length <= 400;
+    toggle.onclick = () => {
+      const expand = toggle.getAttribute('aria-expanded') !== 'true';
+      paragraph.textContent = expand ? bio : preview;
+      toggle.textContent = expand ? 'Λιγότερα' : 'Περισσότερα';
+      toggle.setAttribute('aria-expanded', String(expand));
+      if(!expand) paragraph.scrollIntoView({block:'nearest'});
+    };
+    const list = content.querySelector('.person-filmo-list');
+    const status = content.querySelector('.person-progress');
+    const more = content.querySelector('.person-more');
     // Φιλτράρισμα με βάση την κύρια ιδιότητα του προσώπου:
     // - Ηθοποιοί: μόνο πραγματικοί ρόλοι (cast), όχι π.χ. παραγωγή/σενάριο που έχουν κάνει περιστασιακά.
     // - Σκηνοθέτες: μόνο δουλειές σκηνοθεσίας, όχι άλλες θέσεις (παραγωγός, σεναριογράφος κλπ).
@@ -2626,7 +2697,7 @@ async function openPersonModal_load(personId, fallbackName){
       creditsSource = (data.combined_credits && [...(data.combined_credits.cast || []), ...(data.combined_credits.crew || [])]) || [];
     }
     const seen = new Set();
-    const filmo = await applyProductionFilter(creditsSource.filter(c => {
+    const titles = creditsSource.filter(c => {
       if(c.media_type === 'tv' && (c.genre_ids || []).some(id => EXCLUDED_TV_GENRE_IDS.has(id))) return false;
       const key = c.media_type + ':' + c.id;
       if(seen.has(key)) return false;
@@ -2636,51 +2707,63 @@ async function openPersonModal_load(personId, fallbackName){
       const da = a.release_date || a.first_air_date || '';
       const db = b.release_date || b.first_air_date || '';
       return db.localeCompare(da);
-    })); // Φιλμογραφία με τα ενεργά φίλτρα.
-
-    els.personContent.innerHTML = `
-      <div class="person-header">
-        ${photo ? `<img class="person-header-photo" src="${photo}" alt="${data.name}">` : `<div class="person-header-photo-placeholder">👤</div>`}
-        <div>
-          <div class="person-header-name">${data.name || fallbackName}</div>
-          <div class="person-header-dept">${deptLabel}</div>
-          ${bio ? `<div class="person-header-bio">${bio}</div>` : ''}
-        </div>
-      </div>
-      <div class="person-filmo-title">Φιλμογραφία</div>
-      <div class="person-filmo-list">
-        ${filmo.map(c => {
-          const t = c.title || c.name || '';
-          const d = c.release_date || c.first_air_date || '';
-          const y = d ? d.slice(0,4) : '—';
-          const role = c.character ? `ως ${c.character}` : (c.job || '');
-          const poster = posterUrl(c.poster_path);
-          return `
-            <div class="person-filmo-item" data-filmo-id="${c.id}" data-filmo-poster="${c.poster_path || ''}" data-filmo-type="${c.media_type}" data-filmo-title="${t.replace(/"/g,'&quot;')}">
-              ${poster ? `<img class="person-filmo-poster" src="${poster}" alt="${t}" loading="lazy">` : `<div class="person-filmo-poster-placeholder"></div>`}
-              <div class="person-filmo-info">
-                <div class="person-filmo-title-text">${t}</div>
-                <div class="person-filmo-meta">${y}${role ? ' · ' + role : ''}</div>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-
-    els.personContent.querySelectorAll('.person-filmo-item').forEach(el => {
-      el.addEventListener('click', () => {
-        const id = el.getAttribute('data-filmo-id');
-        const mt = el.getAttribute('data-filmo-type');
-        const t = el.getAttribute('data-filmo-title');
-        if(mt !== 'movie' && mt !== 'tv') return;
-        closePersonModal(true); // true = μην κάνεις history.back(), το openModal θα προσθέσει τη δική του κατάσταση
-        state.mediaType = mt;
-        openModal(id, t, { posterPath: el.dataset.filmoPoster });
-      });
     });
+
+
+    function appendTitle(c){
+      const t = c.title || c.name || '';
+      const year = (c.release_date || c.first_air_date || '').slice(0,4);
+      const role = c.character ? 'ως ' + c.character : c.job;
+      const row = document.createElement('div');
+      row.className = 'person-filmo-item';
+      row.innerHTML = '<div class="person-filmo-poster-placeholder"></div><div class="person-filmo-info"><div class="person-filmo-title-text"></div><div class="person-filmo-meta"></div></div>';
+      if(c.poster_path){
+        const img = new Image();
+        img.className = 'person-filmo-poster';
+        img.loading = 'lazy';
+        img.alt = '';
+        img.src = 'https://image.tmdb.org/t/p/w92' + c.poster_path;
+        row.firstChild.replaceWith(img);
+      }
+      row.querySelector('.person-filmo-title-text').textContent = t;
+      row.querySelector('.person-filmo-meta').textContent = [year, role].filter(Boolean).join(' · ');
+      row.onclick = () => {
+        if(c.media_type !== 'movie' && c.media_type !== 'tv') return;
+        closePersonModal(true);
+        state.mediaType = c.media_type;
+        openModal(String(c.id), t, {posterPath:c.poster_path});
+      };
+      list.append(row);
+    }
+    let offset = 0;
+    async function nextPage(){
+      more.hidden = true;
+      status.textContent = 'Φόρτωση φιλμογραφίας…';
+      const target = list.childElementCount + 20;
+      try{
+        while(offset < titles.length && list.childElementCount < target){
+          const batch = titles.slice(offset, offset + 10);
+          const visible = await applyProductionFilter(batch);
+          if(version !== personVersion) return;
+          visible.forEach(appendTitle);
+          offset += batch.length;
+        }
+        status.textContent = list.childElementCount ? '' : 'Δεν υπάρχουν διαθέσιμοι τίτλοι με τα τρέχοντα φίλτρα.';
+        more.textContent = 'Περισσότεροι τίτλοι';
+        more.hidden = offset >= titles.length;
+      }catch(error){
+        if(version !== personVersion) return;
+        status.textContent = 'Η φόρτωση τίτλων διακόπηκε.';
+        more.textContent = 'Δοκίμασε ξανά';
+        more.hidden = false;
+      }
+    }
+    more.onclick = nextPage;
+    await nextPage();
   }catch(e){
-    els.personContent.innerHTML = '<div class="modal-loading">Δεν φορτώθηκαν τα στοιχεία. Δοκίμασε ξανά.</div>';
+    if(version !== personVersion) return;
+    content.innerHTML = '<div class="modal-loading">Δεν φορτώθηκαν τα στοιχεία. <button class="person-action">Δοκίμασε ξανά</button></div>';
+    content.querySelector('button').onclick = () => openPersonModal_load(personId, fallbackName);
   }
 }
 
