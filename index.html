@@ -66,12 +66,12 @@
     white-space:nowrap;display:inline-flex;align-items:center;
   }
   .watchlist-toggle-btn{position:relative;gap:7px;color:var(--gold);border-color:var(--gold-dim);overflow:visible;}
-  .watchlist-toggle-btn:is(.active,:hover){background:rgba(232,181,70,.09);border-color:var(--gold);}
+  .watchlist-toggle-btn.active{background:var(--gold);border-color:var(--gold);color:#1a1200;}
+  .watchlist-toggle-btn.active > .wl-icon{stroke:currentColor;fill:currentColor;}
+  .watchlist-toggle-btn:not(.active):hover{background:rgba(232,181,70,.09);border-color:var(--gold);}
   .wl-icon{width:24px;height:24px;flex:none;fill:none;stroke:var(--gold);stroke-width:1.9;stroke-linejoin:round;}
   [aria-pressed="true"] > .wl-icon{fill:var(--gold);}
   #modalBookmarkBtn .wl-icon{width:20px;height:20px;}
-  #watchlistCount{position:absolute;top:-6px;right:-5px;padding:0 4px;min-width:18px;border-radius:20px;background:var(--gold);color:#171307;font:700 11px/18px 'IBM Plex Sans',sans-serif;text-align:center;box-shadow:0 0 0 2px var(--bg);pointer-events:none;}
-  #watchlistCount:empty{display:none;}
 
   .auth-modal{max-width:400px;padding:28px;}
   .auth-title{font-family:'Fraunces';font-weight:700;font-size:20px;margin-bottom:16px;}
@@ -729,7 +729,7 @@
   <div class="meta-row">
     <span class="count" id="resultCount"></span>
     <div style="display:flex;gap:8px;">
-      <button id="watchlistBtn" aria-label="Watchlist" title="Watchlist" class="watchlist-toggle-btn" aria-pressed="false"><svg aria-hidden="true" class="wl-icon" viewBox="0 0 24 24"><path d="M5 22V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v18l-7-5z"/></svg><span id="watchlistCount" aria-hidden="true"></span><span class="view-label">Watchlist</span></button>
+      <button id="watchlistBtn" aria-label="Watchlist" title="Watchlist" class="watchlist-toggle-btn" aria-pressed="false"><svg aria-hidden="true" class="wl-icon" viewBox="0 0 24 24"><path d="M5 22V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v18l-7-5z"/></svg><span class="view-label">Watchlist</span></button>
       <div class="view-toggle">
         <button id="viewListBtn" aria-label="Λίστα" title="Λίστα" class="active">☰ <span class="view-label">Λίστα</span></button>
         <button id="viewGridBtn" aria-label="Πλακίδια" title="Πλακίδια">▦ <span class="view-label">Πλακίδια</span></button>
@@ -2521,12 +2521,8 @@ async function toggleWatchlist(item){
 
 function updateWatchlistBtn(){
   const btn = els.watchlistBtn;
-  const count = state.watchlistIds.size;
   btn.classList.toggle('active', state.viewingWatchlist);
   btn.setAttribute('aria-pressed', String(state.viewingWatchlist));
-  btn.querySelector('#watchlistCount').textContent = count ? String(count) : '';
-  btn.title = count ? `Watchlist · ${count} ${count === 1 ? 'τίτλος' : 'τίτλοι'}` : 'Watchlist';
-  btn.setAttribute('aria-label', btn.title);
 }
 
 function renderWatchlistView(){
@@ -2545,7 +2541,7 @@ function renderWatchlistView(){
     els.resultCount.textContent = '';
     return;
   }
-  els.resultCount.textContent = els.watchlistBtn.title;
+  els.resultCount.textContent = 'Watchlist';
   state.lastResults = state.watchlistItems;
   els.results.innerHTML = '';
   const mappedItems = state.watchlistItems.map(it => ({
