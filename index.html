@@ -249,10 +249,16 @@
   .card:hover{transform:translateY(-3px);border-color:var(--gold-dim);}
   .rank{display:none;}
   .stremio-inline{
-    display:inline-flex;align-items:center;gap:3px;color:var(--teal);text-decoration:none;
-    font-size:11px;font-weight:600;white-space:nowrap;
+    display:inline-flex;align-items:center;gap:5px;color:#f5f8ff;text-decoration:none;
+    font:600 11px/1.2 'IBM Plex Sans',sans-serif;white-space:nowrap;
+    padding:3px 7px 3px 5px;border-radius:8px;
+    background:rgba(52,104,255,.13);border:1px solid rgba(104,151,255,.38);
   }
-  .stremio-inline:hover{color:var(--gold);}
+  .stremio-inline::before{
+    content:"";width:1.55em;height:1.55em;flex:none;
+    background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3ClinearGradient id='b' x2='0' y2='1'%3E%3Cstop stop-color='%238779ff'/%3E%3Cstop offset='.55' stop-color='%232d79ff'/%3E%3Cstop offset='1' stop-color='%23009aff'/%3E%3C/linearGradient%3E%3Crect x='3.5' y='3.5' width='17' height='17' rx='2.3' transform='rotate(45 12 12)' fill='url(%23b)'/%3E%3Cpath d='M10 8.6v6.8l5.5-3.4z' fill='white' stroke='white' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+  .stremio-inline:is(:hover,:focus-visible,:active){background:#254687;border-color:#86adff;color:white;}
 
   .list-mode .card{
     flex-direction:row;align-items:flex-start;transform:none !important;
@@ -1231,7 +1237,7 @@ function renderResultsSkeleton(items, append=false){
           <div class="card-sub">
             <span>${year}</span>
             <span class="card-runtime" data-runtime-slot="${itemMediaType}:${item.id}">${runtimeText}</span>
-            <a href="${stremioUrl}" class="stremio-inline" title="Άνοιγμα στο Stremio" onclick="event.stopPropagation()">▶ Stremio</a>
+            <a href="${stremioUrl}" class="stremio-inline" title="Άνοιγμα στο Stremio" onclick="event.stopPropagation()">Stremio</a>
           </div>
           ${upcomingStatus}
           ${releaseStatus}
