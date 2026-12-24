@@ -100,12 +100,38 @@ async function episodeRatings(imdbId: string, seasonNumber: number) {
     .eq("season_number", seasonNumber)
     .maybeSingle();
   if (error) throw error;
-  const ttl = cached && Array.isArray(cached.episodes) && cached.episodes.some((episode: any) => episode.imdbRating != null)
-    ? CACHE_OK_MS : CACHE_MISS_MS;
-  if (cached && Date.now() - new Date(cached.fetched_at).getTime() < ttl) {
-    return { episodes: cached.episodes || [], cached: true };
+  type Episode = {episodeNumber:number; imdbId:string|null; imdbRating:number|null; title:string; checkedAt?:number};
+  const old: Episode[] = Array.isArray(cached?.episodes) ? cached.episodes : [];
+  const rated = (e: Episode) => Number(e.imdbRating) > 0 && Number(e.imdbRating) <= 10;
+  const complete = old.length > 0 && old.every(rated);
+  const ttl = complete ? CACHE_OK_MS : CACHE_MISS_MS;
+  const needsRepair = old.some(e => !rated(e) && e.imdbId && !e.checkedAt);
+  if (cached && !needsRepair && Date.now() - Date.parse(cached.fetched_at) < ttl) {
+    return { episodes: old, cached: true };
   }
-  const episodes = await omdbSeason(imdbId, seasonNumber);
+  const byNumber = new Map(old.map(e => [e.episodeNumber, e]));
+  const fresh: Episode[] = await omdbSeason(imdbId, seasonNumber).catch(() => []);
+  for (const e of fresh) {
+    const prev = byNumber.get(e.episodeNumber);
+    if (prev && (!e.imdbId || !prev.imdbId || prev.imdbId === e.imdbId)) {
+      e.imdbId ??= prev.imdbId;
+      if (!rated(e)) {
+        e.imdbRating = prev.imdbRating;
+        e.checkedAt = prev.checkedAt;
+      }
+    }
+    byNumber.set(e.episodeNumber, e);
+  }
+  const episodes = [...byNumber.values()].sort((a,b) => a.episodeNumber - b.episodeNumber);
+  const missing = episodes.filter(e => !rated(e) && /^tt\d+$/.test(e.imdbId || "") &&
+    Date.now() - (e.checkedAt || 0) >= CACHE_MISS_MS)
+    .sort((a,b) => (a.checkedAt || 0) - (b.checkedAt || 0));
+  await mapLimit(missing.slice(0, 8), 4, async e => {
+    e.checkedAt = Date.now();
+    const result = await omdb(e.imdbId!).catch(() => null);
+    const value = Number(result?.imdbRating);
+    if (value > 0 && value <= 10) e.imdbRating = value;
+  });
   const { error: upsertError } = await supabase.from("cinedanal_episode_rating_cache").upsert({
     series_imdb_id: imdbId,
     season_number: seasonNumber,
