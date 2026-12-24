@@ -19,6 +19,22 @@ if (!ids.length) throw new Error('No tracked IMDb IDs returned; refusing to over
 if (ids.length > MAX_IDS) throw new Error(`Tracked IMDb ID limit exceeded: ${ids.length}`);
 
 const wanted = new Set(ids);
+const seasons = new Set((tracked.seasons || []).filter(key => /^tt\d+:\d+$/.test(key)));
+if (!seasons.size) throw Error('Missing tracked seasons, retaining previous file');
+const episodeKeys = new Map();
+const links = await fetch('https://datasets.imdbws.com/title.episode.tsv.gz');
+if (!links.ok || !links.body) throw Error('IMDb episode index unavailable');
+const linkLines = createInterface({
+  input: Readable.fromWeb(links.body).pipe(createGunzip()), crlfDelay: Infinity,
+});
+for await (const line of linkLines) {
+  const [id, parent, season, number] = line.split('\t');
+  const key = parent + ':' + season;
+  if (!seasons.has(key) || !/^tt\d+$/.test(id) || !(Number(number) > 0)) continue;
+  episodeKeys.set(id, key + ':' + number);
+}
+if (!episodeKeys.size) throw Error('No episode mappings, retaining previous file');
+const episodes = {};
 const datasetResponse = await fetch(DATASET_URL);
 if (!datasetResponse.ok || !datasetResponse.body) {
   throw new Error(`IMDb dataset download failed: ${datasetResponse.status}`);
@@ -33,18 +49,22 @@ let firstLine = true;
 for await (const line of lines) {
   if (firstLine) { firstLine = false; continue; }
   const [id, ratingText, votesText] = line.split('\t');
+  if (episodeKeys.has(id) && Number(ratingText) > 0 && Number(ratingText) <= 10 && Number(votesText) > 0) {
+    episodes[episodeKeys.get(id)] = {id, r:Number(ratingText)};
+  }
   if (!wanted.has(id)) continue;
   const rating = Number(ratingText);
   const votes = Number(votesText);
   if (Number.isFinite(rating) && rating > 0) ratings.set(id, { r: rating, v: votes });
 }
-if (!ratings.size) throw new Error('No tracked IDs matched the IMDb dataset; refusing to overwrite.');
+if (!Object.keys(episodes).length || !ratings.size) throw new Error('No tracked IDs matched the IMDb dataset; refusing to overwrite.');
 
 const sortedRatings = Object.fromEntries([...ratings.entries()].sort(([a], [b]) => a.localeCompare(b)));
 const output = {
   updatedAt: new Date().toISOString(),
   source: 'IMDb Non-Commercial Datasets',
   ratings: sortedRatings,
+  episodes,
 };
 await mkdir('data', { recursive: true });
 await writeFile('data/imdb-ratings.json', `${JSON.stringify(output)}\n`, 'utf8');
