@@ -779,6 +779,7 @@ if('serviceWorker' in navigator){
 const CINEDANAL_API_URL = 'https://odtbtugzilxsfqxlpofq.supabase.co/functions/v1/cinedanal-api';
 
 const OFFICIAL_IMDB_RATINGS_URL = './data/imdb-ratings.json';
+let officialEpisodes = {};
 let officialImdbRatingsPromise = null;
 let officialReadAt = 0;
 const imdbYears = new Map();
@@ -804,7 +805,10 @@ function loadOfficialImdbRatings(){
     officialReadAt = Date.now();
     officialImdbRatingsPromise = fetch(OFFICIAL_IMDB_RATINGS_URL, { cache: 'no-cache' })
       .then(response => response.ok ? response.json() : { ratings: {} })
-      .then(data => data && data.ratings ? data.ratings : {})
+      .then(data => {
+        if (data?.episodes) officialEpisodes = data.episodes;
+        return data?.ratings || {};
+      })
       .catch(() => ({}));
   }
   return officialImdbRatingsPromise;
@@ -1576,10 +1580,12 @@ async function openModal(tmdbId, englishTitle, options = {}){
           imdbId
             ? cinedanalApi({ action: 'episodeRatings', imdbId, seasonNumber: Number(seasonNumber) }).catch(() => ({ episodes: [] }))
             : Promise.resolve({ episodes: [] }),
+          loadOfficialImdbRatings(),
         ])
           .then(([seasonData, imdbData]) => {
             const episodes = seasonData.episodes || [];
-            const imdbByEpisode = new Map((imdbData.episodes || []).map(ep => [Number(ep.episodeNumber), ep.imdbRating]));
+            if (Number(seasonSelect.value) !== Number(seasonNumber)) return;
+            const imdbByEpisode = new Map((imdbData.episodes || []).map(ep => [Number(ep.episodeNumber), ep]));
             if(!episodes.length){
               listEl.innerHTML = '<div class="modal-loading">Δεν βρέθηκαν επεισόδια.</div>';
               return;
@@ -1588,7 +1594,10 @@ async function openModal(tmdbId, englishTitle, options = {}){
               const epStremioUrl = imdbId
                 ? `stremio:///detail/series/${imdbId}/${imdbId}:${seasonNumber}:${ep.episode_number}`
                 : null;
-              const imdbEpisodeRating = imdbByEpisode.get(Number(ep.episode_number));
+              const cachedEpisode = imdbByEpisode.get(Number(ep.episode_number));
+              const official = officialEpisodes[imdbId + ':' + Number(seasonNumber) + ':' + Number(ep.episode_number)];
+              const imdbEpisodeRating = official && (!cachedEpisode?.imdbId || official.id === cachedEpisode.imdbId)
+                ? official.r : cachedEpisode?.imdbRating;
               const hasImdbRating = Number.isFinite(Number(imdbEpisodeRating)) && Number(imdbEpisodeRating) > 0;
               const displayedRating = hasImdbRating
                 ? `IMDb ${Number(imdbEpisodeRating).toFixed(1)}`
@@ -1606,6 +1615,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
               </div>
             `;
             }).join('');
+            listEl.insertAdjacentHTML('beforeend', '<small>Information courtesy of <a href="https://www.imdb.com/" target="_blank" rel="noopener">IMDb</a> (https://www.imdb.com). Used with permission.</small>');
           })
           .catch(() => { listEl.innerHTML = '<div class="modal-loading">Δεν φορτώθηκαν τα επεισόδια.</div>'; });
       };
