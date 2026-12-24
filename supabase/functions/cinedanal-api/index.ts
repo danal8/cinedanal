@@ -95,9 +95,10 @@ async function episodeRatings(imdbId: string, seasonNumber: number) {
   }
   const { data: cached, error } = await supabase
     .from("cinedanal_episode_rating_cache")
-    .select("episodes,fetched_at")
+    .update({ last_opened_at: new Date().toISOString() })
     .eq("series_imdb_id", imdbId)
     .eq("season_number", seasonNumber)
+    .select("episodes,fetched_at")
     .maybeSingle();
   if (error) throw error;
   type Episode = {episodeNumber:number; imdbId:string|null; imdbRating:number|null; title:string; checkedAt?:number};
