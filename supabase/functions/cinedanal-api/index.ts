@@ -296,7 +296,13 @@ async function trackedRatingIds() {
   const ids = [...new Set((data || [])
     .map(row => String(row.imdb_id || ""))
     .filter(id => /^tt\d+$/.test(id)))];
-  return { ids, count: ids.length };
+  const {data: rows, error: seasonError} = await supabase
+    .from("cinedanal_episode_rating_cache")
+    .select("series_imdb_id,season_number")
+    .order("fetched_at", {ascending:false}).limit(1000);
+  if (seasonError) throw seasonError;
+  const seasons = (rows || []).map(row => row.series_imdb_id + ":" + row.season_number);
+  return { ids, count: ids.length, seasons };
 }
 
 Deno.serve(async req => {
