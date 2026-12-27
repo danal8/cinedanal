@@ -1385,6 +1385,18 @@ async function fillOverview(node, details, mediaType, tmdbId){
   }
   node.textContent = 'Φόρτωση περίληψης…';
   try {
+    const result = await cinedanalApi({action:'overviewEl',path:'/' + mediaType + '/' + tmdbId}).catch(()=>null);
+    if(clean(result?.text)){
+      node.lang = result.lang || 'el';
+      node.textContent = result.text.trim();
+      if(result.automatic){
+        const note = document.createElement('small');
+        note.style.cssText = 'display:block;margin-top:6px;opacity:.72;font-size:12px';
+        note.textContent = 'Αυτόματη μετάφραση';
+        node.appendChild(note);
+      }
+      return;
+    }
     const data = await tmdbFetch('/' + mediaType + '/' + tmdbId, {
       language:'en-US', append_to_response:'translations'
     });
