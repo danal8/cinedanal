@@ -1375,6 +1375,35 @@ function applyImdbResult(item, imdbRating, metascore){
 let clearQueryWhenTitleCloses = false;
 let modalRequestId = 0;
 
+async function fillOverview(node, details, mediaType, tmdbId){
+  const clean = value => typeof value === 'string' ? value.trim() : '';
+  const greek = clean(details.overview);
+  if(greek){
+    node.lang = 'el';
+    node.textContent = greek;
+    return;
+  }
+  node.textContent = 'Φόρτωση περίληψης…';
+  try {
+    const data = await tmdbFetch('/' + mediaType + '/' + tmdbId, {
+      language:'en-US', append_to_response:'translations'
+    });
+    const translations = data.translations?.translations || [];
+    const translated = lang => clean(translations.find(t => t.iso_639_1 === lang && clean(t.data?.overview))?.data.overview);
+    const original = details.original_language || data.original_language;
+    for(const [lang, text] of [['el', translated('el')], ['en', clean(data.overview) || translated('en')], [original, translated(original)]]){
+      if(text){
+        node.lang = lang;
+        node.textContent = text;
+        return;
+      }
+    }
+    node.textContent = 'Δεν υπάρχει διαθέσιμη περίληψη.';
+  } catch {
+    node.textContent = 'Δεν φορτώθηκε η περίληψη.';
+  }
+}
+
 async function openModal(tmdbId, englishTitle, options = {}){
   const requestId = ++modalRequestId;
   const mediaType = state.mediaType;
@@ -1522,7 +1551,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12.4 2C7.5 2 4.2 5 4 9.5c-.1 2.1.3 3.9 1.4 5.5-.2 1.1-.5 3.1-.5 3.1s1.9-.6 2.7-1c.7.2 1.5.4 2.3.4h.1c4.9 0 8.7-3 8.9-7.5.2-4.7-2.4-7.6-6.5-8zm2.9 10.5c-.1.3-.7.6-1 .7-.3.1-.6.1-1 0-.3-.1-.7-.2-1.2-.5-2-1-3.3-3-3.5-3.3-.1-.2-.8-1.1-.8-2 0-1 .5-1.5.7-1.7.2-.2.4-.2.6-.2h.4c.1 0 .3 0 .5.4l.6 1.5c.1.1.1.3 0 .4l-.3.4c-.1.1-.2.3-.1.5.2.3.7 1.1 1.5 1.7.9.7 1.6.9 1.9 1 .2.1.4.1.5-.1l.5-.6c.2-.2.3-.2.5-.1l1.4.7c.2.1.3.1.4.2.1.2.1.7 0 1zm-2.8-6.8c1.9.1 3.4 1.7 3.5 3.6 0 .2-.1.4-.3.4s-.4-.1-.4-.3c-.1-1.5-1.3-2.7-2.8-2.8-.2 0-.4-.2-.3-.4 0-.3.1-.5.3-.5zm.1-1.9c3.1.1 5.5 2.6 5.7 5.7 0 .2-.1.4-.4.4-.2 0-.4-.2-.4-.4-.2-2.7-2.3-4.8-5-4.9-.2 0-.4-.2-.3-.4 0-.2.2-.4.4-.4z"/></svg>
           </a>
         </div>
-        <div class="modal-overview">${details.overview || 'Δεν υπάρχει διαθέσιμη περίληψη.'}</div>
+        <div class="modal-overview"></div>
         ${mediaType === 'tv' && details.seasons && details.seasons.length ? `
           <div class="modal-recs-title">Επεισόδια</div>
           <select id="seasonSelect" class="season-select">
@@ -1548,6 +1577,7 @@ async function openModal(tmdbId, englishTitle, options = {}){
       </div>
     `;
 
+    fillOverview(els.modalContent.querySelector('.modal-overview'), details, mediaType, tmdbId);
     const modalBkKey = wlKey(tmdbId, mediaType);
     const modalBkBtn = document.getElementById('modalBookmarkBtn');
     modalBkBtn.dataset.bookmarkKey = modalBkKey;
