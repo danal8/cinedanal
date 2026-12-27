@@ -306,11 +306,63 @@ async function trackedRatingIds() {
   return { ids, count: ids.length, seasons };
 }
 
+function overviewChunks(text: string) {
+  const size = (s:string) => new TextEncoder().encode(s).length;
+  const chunks:string[] = [];
+  while (size(text)>490) {
+    let n=490;
+    while(size(text.slice(0,n))>490) n--;
+    const part=text.slice(0,n);
+    const boundary=Math.max(part.lastIndexOf(". "),part.lastIndexOf("? "),part.lastIndexOf("! "));
+    const cut=boundary>100 ? boundary+1 : part.lastIndexOf(" ");
+    if(cut<1) return [];
+    chunks.push(text.slice(0,cut).trim());
+    text=text.slice(cut).trim();
+  }
+  if(text) chunks.push(text);
+  return chunks;
+}
+
+async function overviewEl(path:string) {
+  if(!/^\/(movie|tv)\/[1-9]\d{0,10}$/.test(path)) throw Error("PATH_NOT_ALLOWED");
+  const data=await tmdb(path,{language:"en-US",append_to_response:"translations"});
+  const translations=data.translations?.translations || [];
+  const find=(lang:string)=>translations.find((t:any)=>t.iso_639_1===lang && t.data?.overview?.trim())?.data.overview.trim();
+  const greek=find("el");
+  if(greek) return {text:greek,lang:"el"};
+  const source=data.overview?.trim() || find("en");
+  if(!source) return {text:find(data.original_language)||"",lang:data.original_language};
+  const fallback={text:source,lang:"en"};
+  try {
+    const table="cinedanal_overview_el";
+    const {data:cached}=await supabase.from(table).select("source_text,translation").eq("path",path)
+      .gt("saved_at",new Date(Date.now()-90*86400000).toISOString()).maybeSingle();
+    if(cached?.source_text===source) return {text:cached.translation,lang:"el",automatic:true,cached:true};
+    const chunks=overviewChunks(source);
+    if(!chunks.length || chunks.length>6) return fallback;
+    const signal=AbortSignal.timeout(8500);
+    const results=[];
+    for(const q of chunks){
+      const params=new URLSearchParams({langpair:"en|el",q});
+      const response=await fetch("https://api.mymemory.translated.net/get?"+params,{signal});
+      if(!response.ok) return fallback;
+      const result=await response.json();
+      const text=result.responseData?.translatedText?.trim();
+      if(Number(result.responseStatus)!==200 || result.quotaFinished===true || !text || !/[Α-ω]/.test(text) || /MYMEMORY WARNING/i.test(text)) return fallback;
+      results.push(text);
+    }
+    const translation=results.join(" ");
+    await supabase.from(table).upsert({path,source_text:source,translation,saved_at:new Date().toISOString()});
+    return {text:translation,lang:"el",automatic:true,cached:false};
+  } catch {return fallback;}
+}
+
 Deno.serve(async req => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "METHOD_NOT_ALLOWED" }, 405);
   try {
     const body = await req.json();
+    if (body.action === "overviewEl") return json(await overviewEl(String(body.path || "")));
     if (body.action === "tmdb") return json(await tmdb(String(body.path || ""), body.params || {}));
     if (body.action === "ratings") return json({ results: await ratings(body.items || []) });
     if (body.action === "trackedRatingIds") return json(await trackedRatingIds());
